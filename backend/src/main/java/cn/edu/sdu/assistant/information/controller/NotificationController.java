@@ -26,6 +26,17 @@ public class NotificationController {
         return ApiResponse.ok(Map.of("count", service.unreadCount()));
     }
 
+    /** 当前用户的通知偏好（未设置时返回默认值，全部开启） */
+    @GetMapping("/preferences")
+    public ApiResponse<Map<String, Object>> preferences() {
+        return ApiResponse.ok(service.preferences());
+    }
+
+    @PutMapping("/preferences")
+    public ApiResponse<Map<String, Object>> savePreferences(@RequestBody NotificationPreferenceRequest request) {
+        return ApiResponse.ok(service.savePreferences(Boolean.TRUE.equals(request.informationNew())));
+    }
+
     @PutMapping("/{id}/read")
     public ApiResponse<Void> read(@PathVariable Long id) {
         service.markRead(id);

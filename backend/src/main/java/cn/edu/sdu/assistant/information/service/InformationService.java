@@ -20,6 +20,8 @@ import cn.edu.sdu.assistant.task.entity.TodoTask;
 import cn.edu.sdu.assistant.task.mapper.TodoTaskMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -58,6 +60,7 @@ public class InformationService {
     private final FileAttachmentMapper attachments;
     private final LocalFileService files;
     private final OcrService ocr;
+    private final ObjectMapper json;
 
     public PageView<InformationView> list(String query, String status, String category, Boolean onlyUnread, long page, int size) {
         Long userId = UserContext.requireUserId();
@@ -145,7 +148,8 @@ public class InformationService {
                     firstNonBlank(value.targetAudience(), rule.targetAudience()),
                     firstNonBlank(value.materialRequirements(), rule.materialRequirements()),
                     firstNonBlank(value.summary(), rule.summary()),
-                    value.confidence() == null ? rule.confidence() : value.confidence());
+                    value.confidence() == null ? rule.confidence() : value.confidence(),
+                    rule.evidence());
             aiRaw = ai.get().rawJson();
             confidence = merged.confidence();
         }
@@ -178,6 +182,7 @@ public class InformationService {
         info.setMaterialRequirements(merged.materialRequirements());
         info.setAiConfidence(confidence);
         info.setAiRawJson(aiRaw);
+        info.setEvidenceJson(writeEvidence(merged.evidence()));
         info.setProcessStatus("PENDING");
         info.setCreatedAt(LocalDateTime.now());
         info.setUpdatedAt(info.getCreatedAt());
@@ -384,6 +389,26 @@ public class InformationService {
         return "MEDIUM";
     }
 
+    /** 证据序列化：空证据返回 null，不写 JSON 列 */
+    private String writeEvidence(Map<String, String> evidence) {
+        if (evidence == null || evidence.isEmpty()) return null;
+        try {
+            return json.writeValueAsString(evidence);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Map<String, String> readEvidence(String evidenceJson) {
+        if (evidenceJson == null || evidenceJson.isBlank()) return Map.of();
+        try {
+            return json.readValue(evidenceJson, new TypeReference<Map<String, String>>() {
+            });
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
     private String notificationBody(CampusInformation info) {
         StringBuilder body = new StringBuilder();
         if (nonBlank(info.getPublisher())) body.append(info.getPublisher());
@@ -436,7 +461,8 @@ public class InformationService {
                 info.getProcessStatus(), info.getReadAt(), info.getCreatedAt(),
                 tagMap.getOrDefault(info.getId(), List.of()), info.getAiConfidence(),
                 info.getSourceId() == null ? null : sourceNames.get(info.getSourceId()),
-                info.getAttachmentId(), info.getReadAt() == null)).toList();
+                info.getAttachmentId(), info.getReadAt() == null,
+                readEvidence(info.getEvidenceJson()))).toList();
     }
 
     private CampusInformation requireOwned(Long id) {

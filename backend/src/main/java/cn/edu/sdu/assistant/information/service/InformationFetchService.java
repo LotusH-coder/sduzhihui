@@ -46,10 +46,15 @@ public class InformationFetchService {
     @Value("${app.information.max-items-per-source:8}") private int maxItems;
     @Value("${app.information.user-agent:Mozilla/5.0 (Windows NT 10.0; Win64; x64) SduAssistant/0.1}") private String userAgent;
 
+    /** 手动抓取：距上次抓取不足 5 分钟时拒绝，避免频繁请求公开网页 */
     public Map<String, Object> fetch(Long sourceId) {
         InformationSource source = sources.selectById(sourceId);
         if (source == null || !UserContext.requireUserId().equals(source.getUserId())) {
             throw new BusinessException("信息来源不存在");
+        }
+        if (source.getLastFetchedAt() != null
+                && source.getLastFetchedAt().isAfter(LocalDateTime.now().minusMinutes(5))) {
+            throw new BusinessException("刚刚抓取过该来源，请 5 分钟后再试");
         }
         return fetch(source);
     }
@@ -71,21 +76,32 @@ public class InformationFetchService {
         } catch (Exception e) {
             status = "FAILED";
             error = truncate(e.getMessage(), 500);
+            if (error == null || error.isBlank()) error = "抓取失败";
             log.warn("抓取来源失败 {}：{}", source.getSourceUrl(), e.getMessage());
         }
+        // 成功后按来源配置的间隔排期；失败按指数退避重试（30/60/120…分钟，上限 24 小时）
+        int failures = "FAILED".equals(status)
+                ? (source.getConsecutiveFailures() == null ? 0 : source.getConsecutiveFailures()) + 1 : 0;
+        int intervalMinutes = source.getFetchIntervalMinutes() == null || source.getFetchIntervalMinutes() <= 0
+                ? 360 : source.getFetchIntervalMinutes();
+        long nextDelayMinutes = failures == 0
+                ? intervalMinutes : Math.min(30L << (failures - 1), 1440);
         sources.update(null, Wrappers.<InformationSource>lambdaUpdate()
                 .eq(InformationSource::getId, source.getId())
                 .set(InformationSource::getLastFetchedAt, startedAt)
                 .set(InformationSource::getLastStatus, status)
-                .set(InformationSource::getLastError, error));
+                .set(InformationSource::getLastError, error)
+                .set(InformationSource::getConsecutiveFailures, failures)
+                .set(InformationSource::getNextFetchAt, startedAt.plusMinutes(nextDelayMinutes)));
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("sourceId", source.getId());
         result.put("status", status);
         result.put("newCount", created);
         result.put("fetchedAt", startedAt);
+        result.put("nextFetchAt", startedAt.plusMinutes(nextDelayMinutes));
         result.put("message", error == null
                 ? (created == 0 ? "未发现新内容" : "新增 " + created + " 条信息")
-                : error);
+                : (failures < 3 ? error + "；稍后将自动重试" : error + "；已连续失败 " + failures + " 次，将延长重试间隔"));
         return result;
     }
 

@@ -21,5 +21,9 @@ public class InformationSource {
     private LocalDateTime lastFetchedAt;
     private String lastStatus;
     private String lastError;
+    /** 下次允许抓取的时间；调度器只抓取已到期来源，手动抓取也据此限流 */
+    private LocalDateTime nextFetchAt;
+    /** 连续失败次数，用于失败退避重试 */
+    private Integer consecutiveFailures;
     private LocalDateTime createdAt;
 }

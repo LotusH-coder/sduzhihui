@@ -29,12 +29,16 @@ export interface InformationView {
   location?:string; targetAudience?:string; materialRequirements?:string; summary?:string; originalContent?:string
   processStatus:string; readAt?:string; createdAt:string; tags:string[]; aiConfidence?:number; sourceName?:string
   attachmentId?:number; unread:boolean
+  /** 规则抽取命中的原文片段证据：字段名 → 片段 */
+  evidence?:Record<string,string>
 }
 export interface InfoStats { pending:number; unread:number; todayNew:number; dueSoon:number; deadlines:InformationView[]; notificationUnread:number }
 export interface InfoSource {
   id:number; name:string; sourceType:string; sourceUrl:string; encoding:string; enabled:number
   lastFetchedAt?:string; lastStatus?:string; lastError?:string
+  nextFetchAt?:string; consecutiveFailures?:number
 }
+export interface NotificationPreferences { informationNew:boolean }
 export interface AppNotification {
   id:number; type:string; title:string; body?:string; businessType?:string; businessId?:number
   readAt?:string; createdAt:string

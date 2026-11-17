@@ -78,7 +78,8 @@ public class AiInformationExtractor {
                     date(node, "activityStartAt"), date(node, "activityEndAt"), date(node, "deadlineAt"),
                     text(node, "location"), text(node, "targetAudience"), text(node, "materialRequirements"),
                     text(node, "summary"), node.path("confidence").isNumber()
-                    ? node.path("confidence").decimalValue() : new BigDecimal("0.65"));
+                    ? node.path("confidence").decimalValue() : new BigDecimal("0.65"),
+                    null);
             return Optional.of(new AiResult(info, node.toString()));
         } catch (Exception e) {
             log.warn("AI 抽取调用失败：{}", e.getMessage());

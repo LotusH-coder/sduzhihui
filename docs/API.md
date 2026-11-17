@@ -45,7 +45,7 @@
 | GET | `/information` | 信息收件箱分页；参数 `query/status/category/onlyUnread/page/size` | 已实现 |
 | GET | `/information/stats` | 待处理、未读、今日新增、3 天内截止与未读通知数 | 已实现 |
 | GET | `/information/{id}` | 信息详情；默认标记已读并同步已读通知 | 已实现 |
-| POST | `/information` | 粘贴文本创建信息，规则/AI 抽取后进入待确认 | 已实现 |
+| POST | `/information` | 粘贴文本创建信息，规则/AI 抽取后进入待确认；规则抽取字段附原文片段证据 `evidence` | 已实现 |
 | POST | `/information/upload` | 上传 PDF/图片/TXT/Markdown，字段 `file` | 已实现 |
 | PUT | `/information/{id}` | 修正标题、分类、时间、地点、材料等字段 | 已实现 |
 | PUT | `/information/{id}/status` | 处理状态：`PENDING/LATER/REGISTERED/DONE/ARCHIVED` | 已实现 |
@@ -54,8 +54,9 @@
 | POST/DELETE | `/information/{id}/tags`、`/tags/{name}` | 增加/移除标签 | 已实现 |
 | GET/POST | `/information/sources` | 查询/新增公开网页来源 | 已实现 |
 | PUT | `/information/sources/{id}/enabled` | 启用/停用来源 | 已实现 |
-| POST | `/information/sources/{id}/fetch` | 立即抓取一次；失败写入来源状态，不抛错 | 已实现 |
+| POST | `/information/sources/{id}/fetch` | 立即抓取一次；距上次抓取不足 5 分钟拒绝；成功按来源间隔排期 `nextFetchAt`，失败按指数退避重试（30/60/120…分钟，上限 24 小时）并累计 `consecutiveFailures` | 已实现 |
 | GET | `/notifications` | 通知列表，参数 `unreadOnly/limit` | 已实现 |
+| GET/PUT | `/notifications/preferences` | 通知偏好查询与设置；`informationNew` 关闭后新信息不再生成站内通知 | 已实现 |
 | GET | `/notifications/unread-count` | 未读通知数 | 已实现 |
 | PUT | `/notifications/{id}/read` | 单条已读 | 已实现 |
 | PUT | `/notifications/read-all` | 全部已读 | 已实现 |
@@ -122,5 +123,6 @@
 - 分页统一使用 `page`、`size`，返回 `records/total/current/size`。
 - 文件上传成功后写入 `file_attachment`，存储经 `FileStorage` 适配器（当前实现为本地磁盘 `LocalStorage`，按用户目录隔离）；同用户上传相同内容（SHA-256）时复用已有附件记录，不重复落盘。接入云对象存储时新增适配器实现即可。
 - 所有智能提取结果默认进入待确认态；未配置 OCR 时图片记录进入 `NEEDS_OCR`，不生成虚假文本。
+- 规则抽取字段（截止时间、活动开始、地点、面向对象、材料要求）随信息返回原文片段证据 `evidence`（字段名 → 片段），供用户核对抽取结果是否来自原文；AI 覆盖合并时证据仍取规则命中片段。
 - 修改分数、提交审核、删除原始资料等重要操作必须有确认或审计记录。
 

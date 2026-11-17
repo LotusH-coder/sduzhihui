@@ -8,9 +8,11 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,6 +20,7 @@ import java.util.regex.Pattern;
 /**
  * 规则抽取器：在没有配置 AI 服务时也是唯一抽取来源。
  * 所有时间字段都只作为“待确认”建议，不能直接当成正式截止时间。
+ * 抽取字段同时记录命中的原文片段证据，供用户在详情中核对。
  */
 @Component
 public class InformationExtractor {
@@ -36,27 +39,38 @@ public class InformationExtractor {
         String text = normalize(content);
         LocalDateTime reference = publishedAt == null ? LocalDateTime.now() : publishedAt;
         String title = fallbackTitle == null || fallbackTitle.isBlank() ? firstLine(text) : fallbackTitle.trim();
-        LocalDateTime deadline = findDeadline(text, reference);
-        LocalDateTime activityStart = dateAfter(text, "活动时间", 50, reference);
-        if (activityStart == null) activityStart = dateAfter(text, "举办时间", 50, reference);
-        if (activityStart == null) activityStart = dateAfter(text, "开展时间", 50, reference);
+        MatchDate deadlineMatch = findDeadline(text, reference);
+        LocalDateTime deadline = deadlineMatch == null ? null : deadlineMatch.value();
+        MatchDate activityStartMatch = dateAfter(text, "活动时间", 50, reference);
+        if (activityStartMatch == null) activityStartMatch = dateAfter(text, "举办时间", 50, reference);
+        if (activityStartMatch == null) activityStartMatch = dateAfter(text, "开展时间", 50, reference);
+        LocalDateTime activityStart = activityStartMatch == null ? null : activityStartMatch.value();
         LocalDateTime activityEnd = null;
-        LocalDateTime start = activityStart;
-        if (start != null) {
+        if (activityStart != null) {
             List<LocalDateTime> dates = allDates(text, reference);
-            activityEnd = dates.stream().filter(d -> d.isAfter(start)).findFirst().orElse(null);
+            activityEnd = dates.stream().filter(d -> d.isAfter(activityStart)).findFirst().orElse(null);
         }
-        String location = group(LOCATION, text);
-        String audience = group(AUDIENCE, text);
-        String materials = group(MATERIALS, text);
+        MatchValue location = matchValue(LOCATION, text);
+        MatchValue audience = matchValue(AUDIENCE, text);
+        MatchValue materials = matchValue(MATERIALS, text);
         String summary = text.length() <= 160 ? text : text.substring(0, 160) + "…";
         int filled = 0;
         for (Object value : new Object[]{deadline, activityStart, location, audience, materials}) {
             if (value != null) filled++;
         }
         BigDecimal confidence = BigDecimal.valueOf(Math.min(0.60, 0.30 + filled * 0.05));
+        Map<String, String> evidence = new LinkedHashMap<>();
+        if (deadlineMatch != null) evidence.put("报名截止", snippet(text, deadlineMatch.start(), deadlineMatch.end()));
+        if (activityStartMatch != null) evidence.put("活动开始", snippet(text, activityStartMatch.start(), activityStartMatch.end()));
+        if (location != null) evidence.put("地点", location.snippet());
+        if (audience != null) evidence.put("面向对象", audience.snippet());
+        if (materials != null) evidence.put("材料要求", materials.snippet());
         return new ExtractedInformation(title, publisher, detectCategory(title + " " + text),
-                activityStart, activityEnd, deadline, location, audience, materials, summary, confidence);
+                activityStart, activityEnd, deadline,
+                location == null ? null : location.value(),
+                audience == null ? null : audience.value(),
+                materials == null ? null : materials.value(),
+                summary, confidence, evidence);
     }
 
     public String detectCategory(String text) {
@@ -78,30 +92,33 @@ public class InformationExtractor {
                 .replaceAll("[ \\t]+", " ").replaceAll("\\n{2,}", "\n").trim();
     }
 
-    private LocalDateTime findDeadline(String text, LocalDateTime reference) {
+    private MatchDate findDeadline(String text, LocalDateTime reference) {
         List<MatchDate> dates = matches(text, reference);
         if (dates.isEmpty()) return null;
         for (MatchDate match : dates) {
             String before = text.substring(Math.max(0, match.start - 30), match.start);
-            if (before.contains("截止") || before.contains("截至")) return match.value;
+            if (before.contains("截止") || before.contains("截至")) return match;
         }
         for (MatchDate match : dates) {
             String after = text.substring(match.end, Math.min(text.length(), match.end + 15));
-            if (after.contains("前") || after.contains("之前") || after.contains("以前")) return match.value;
+            if (after.contains("前") || after.contains("之前") || after.contains("以前")) return match;
         }
         for (MatchDate match : dates) {
             String before = text.substring(Math.max(0, match.start - 20), match.start);
-            if (before.matches("(?s).*(报名|申请|提交|报送|申报).*")) return match.value;
+            if (before.matches("(?s).*(报名|申请|提交|报送|申报).*")) return match;
         }
         return null;
     }
 
-    private LocalDateTime dateAfter(String text, String keyword, int window, LocalDateTime reference) {
+    /** 在关键词后的一小段窗口内找第一个日期，返回全文坐标，便于生成证据片段 */
+    private MatchDate dateAfter(String text, String keyword, int window, LocalDateTime reference) {
         int index = text.indexOf(keyword);
         if (index < 0) return null;
         String sub = text.substring(index, Math.min(text.length(), index + keyword.length() + window));
         List<MatchDate> matches = matches(sub, reference);
-        return matches.isEmpty() ? null : matches.getFirst().value;
+        if (matches.isEmpty()) return null;
+        MatchDate first = matches.getFirst();
+        return new MatchDate(index + first.start(), index + first.end(), first.value());
     }
 
     private List<MatchDate> matches(String text, LocalDateTime reference) {
@@ -138,9 +155,22 @@ public class InformationExtractor {
         }
     }
 
-    private String group(Pattern pattern, String text) {
+    /** 带原文片段的抽取值：value 为正则捕获组，snippet 为完整匹配原文 */
+    private record MatchValue(String value, String snippet) {
+    }
+
+    private MatchValue matchValue(Pattern pattern, String text) {
         Matcher matcher = pattern.matcher(text);
-        return matcher.find() ? matcher.group(1).trim() : null;
+        if (!matcher.find()) return null;
+        return new MatchValue(matcher.group(1).trim(),
+                matcher.group().replaceAll("\\s+", " ").trim());
+    }
+
+    /** 截取日期命中前后的原文窗口作为证据片段 */
+    private String snippet(String text, int start, int end) {
+        int from = Math.max(0, start - 30);
+        int to = Math.min(text.length(), end + 15);
+        return text.substring(from, to).replaceAll("\\s+", " ").trim();
     }
 
     private String firstLine(String text) {

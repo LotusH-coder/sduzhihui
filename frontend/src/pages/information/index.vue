@@ -47,6 +47,18 @@ function fromInput(value: string) { const raw = value.trim(); if (!raw) return n
 async function loadStats() { try { stats.value = await informationApi.stats() } catch (e) { toast(e) } }
 async function loadNotifications() { try { notifications.value = await notificationApi.list(true, 5) } catch { notifications.value = [] } }
 async function loadSources() { try { sources.value = await informationApi.sources() } catch (e) { toast(e) } }
+const notifyPref = ref(true)
+async function loadPreferences() { try { notifyPref.value = (await notificationApi.preferences()).informationNew } catch { } }
+/** 通知偏好开关：关闭后新信息不再生成站内通知 */
+async function toggleNotificationPref() {
+  const next = !notifyPref.value
+  try {
+    await notificationApi.savePreferences({ informationNew: next })
+    notifyPref.value = next
+    if (!next) notifications.value = []
+    toast(next ? '新信息通知已开启' : '新信息通知已关闭')
+  } catch (e) { toast(e) }
+}
 
 async function load(reset = true) {
   if (reset) page.value = 1
@@ -62,7 +74,7 @@ function switchStatus(value: string) { status.value = value; load(true) }
 function switchCategory(value: string) { category.value = value; load(true) }
 function toggleUnread() { onlyUnread.value = !onlyUnread.value; load(true) }
 function loadMore() { page.value += 1; load(false) }
-async function refreshAll() { await Promise.all([load(true), loadStats(), loadNotifications(), loadSources()]) }
+async function refreshAll() { await Promise.all([load(true), loadStats(), loadNotifications(), loadSources(), loadPreferences()]) }
 
 async function openDetail(item: InformationView) {
   try {
@@ -224,7 +236,10 @@ onMounted(() => { refreshAll() })
 
   <view v-if="notifications.length" class="notice-bar card">
     <view class="notice-copy"><text class="eyebrow">新通知</text><view v-for="item in notifications" :key="item.id" class="notice-line" @click="openNotification(item)"><strong>{{ item.title }}</strong><small>{{ format(item.createdAt) }}</small></view></view>
-    <button class="ghost" @click="readAll">全部已读</button>
+    <view class="notice-actions">
+      <button class="ghost" :class="{ active: !notifyPref }" @click="toggleNotificationPref">{{ notifyPref ? '通知已开启' : '通知已关闭' }}</button>
+      <button class="ghost" @click="readAll">全部已读</button>
+    </view>
   </view>
 
   <view class="card toolbar">
@@ -264,6 +279,13 @@ onMounted(() => { refreshAll() })
       <template v-if="selected">
         <view class="detail-head"><view><text class="eyebrow">信息详情</text><h2>{{ selected.title }}</h2><p v-if="selected.originalUrl">来源：<a :href="selected.originalUrl" target="_blank">{{ selected.originalUrl }}</a></p></view><text class="close" @click="selected = null">×</text></view>
         <view v-if="selected.aiConfidence !== undefined && selected.aiConfidence !== null" class="ai-hint">抽取置信度 {{ Math.round(selected.aiConfidence * 100) }}% · 字段仍需人工确认</view>
+        <view v-if="Object.keys(selected.evidence || {}).length" class="evidence-panel">
+          <text class="eyebrow">原文证据</text>
+          <view v-for="(snippet, field) in selected.evidence" :key="field" class="evidence-item">
+            <text class="evidence-field">{{ field }}</text>
+            <small>“{{ snippet }}”</small>
+          </view>
+        </view>
         <view class="form-grid">
           <label class="full">标题<input v-model="form.title" /></label>
           <label>分类<view class="mini-chips"><text v-for="item in categories.slice(1)" :key="item[0]" class="chip small" :class="{ active: form.category === item[0] }" @click="form.category = item[0]">{{ item[1] }}</text></view></label>
@@ -305,7 +327,7 @@ onMounted(() => { refreshAll() })
       <button class="primary" @click="addSource">保存来源</button>
     </view>
     <view v-for="source in sources" :key="source.id" class="source-row">
-      <view class="source-main"><strong>{{ source.name }}</strong><small>{{ source.sourceUrl }}</small><small v-if="source.lastFetchedAt">上次抓取 {{ format(source.lastFetchedAt) }} · {{ source.lastStatus || '未运行' }}<text v-if="source.lastError"> · {{ source.lastError }}</text></small><small v-else>尚未抓取</small></view>
+      <view class="source-main"><strong>{{ source.name }}</strong><small>{{ source.sourceUrl }}</small><small v-if="source.lastFetchedAt">上次抓取 {{ format(source.lastFetchedAt) }} · {{ source.lastStatus || '未运行' }}<text v-if="source.lastError"> · {{ source.lastError }}</text><text v-if="source.nextFetchAt"> · 下次 {{ format(source.nextFetchAt) }}</text></small><small v-else>尚未抓取</small></view>
       <view class="source-actions"><text class="chip" :class="{ active: source.enabled === 1 }" @click="toggleSource(source)">{{ source.enabled === 1 ? '已启用' : '已停用' }}</text><button class="ghost" :disabled="fetchingId === source.id" @click="fetchSource(source)">{{ fetchingId === source.id ? '抓取中…' : '立即抓取' }}</button></view>
     </view>
   </view>
@@ -379,6 +401,13 @@ button.danger{background:#fdecec;color:#c33b3b}
 .detail-head a{color:var(--primary)}
 .close{position:absolute;top:0;right:0;font-size:22px;color:#9aa8ba;cursor:pointer;line-height:1;width:36px;height:36px;display:grid;place-items:center;border-radius:10px;background:#f1f4f8}
 .ai-hint{padding:8px 11px;background:#eef4ff;border-radius:9px;color:#3a63a3;font-size:12px;margin-bottom:12px}
+.evidence-panel{display:grid;gap:6px;padding:10px 12px;background:#f7f9fc;border-radius:9px;margin-bottom:12px}
+.evidence-panel .eyebrow{font-size:11px;color:#7c8ba0}
+.evidence-item{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:baseline;font-size:12px}
+.evidence-field{padding:2px 7px;background:#eef4fd;color:var(--primary);border-radius:999px;font-size:10px;white-space:nowrap}
+.evidence-item small{color:#536b8c;word-break:break-all;line-height:1.6}
+.notice-actions{display:flex;gap:8px;flex-shrink:0;flex-wrap:wrap}
+.notice-actions .ghost.active{background:#f3f5f8;color:#7c8a9e}
 .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .form-grid label{display:grid;gap:5px;font-size:13px;color:var(--muted)}
 .form-grid label.full{grid-column:1/-1}

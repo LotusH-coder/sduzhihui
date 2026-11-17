@@ -32,6 +32,8 @@ public class CampusInformation {
     private String materialRequirements;
     private BigDecimal aiConfidence;
     private String aiRawJson;
+    /** 规则抽取命中的原文片段证据（JSON：字段名 → 片段），供人工核对 */
+    private String evidenceJson;
     private String processStatus;
     private LocalDateTime readAt;
     private LocalDateTime createdAt;
