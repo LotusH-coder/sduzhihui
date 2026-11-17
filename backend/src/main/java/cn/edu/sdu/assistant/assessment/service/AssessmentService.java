@@ -231,11 +231,14 @@ public class AssessmentService {
                 .orderByAsc(AssessmentRecord::getSubmittedAt)
                 .orderByAsc(AssessmentRecord::getId));
         Map<Long, User> userMap = studentMap(pending);
+        Map<Long, String> evidenceNames = evidenceNames(pending);
         return pending.stream().map(record -> {
             User student = userMap.get(record.getUserId());
             return new AssessmentReviewPendingItem(record, record.getUserId(),
                     student == null ? null : student.getStudentNo(),
-                    student == null ? null : student.getDisplayName());
+                    student == null ? null : student.getDisplayName(),
+                    record.getEvidenceAttachmentId() == null ? null
+                            : evidenceNames.get(record.getEvidenceAttachmentId()));
         }).toList();
     }
 

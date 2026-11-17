@@ -32,7 +32,7 @@
 | POST | `/experiments/artifacts` | 将已上传附件登记为实验成果 | 已实现 |
 | DELETE | `/experiments/artifacts/{id}` | 移除实验成果记录（保留原始文件） | 已实现 |
 | GET | `/experiments/tasks/{id}/artifacts` | 查询实验成果（含附件名、大小与类型） | 已实现 |
-| GET | `/files/{id}/download` | 下载本人有权访问的附件 | 已实现 |
+| GET | `/files/{id}/download` | 下载附件；属主本人可访问，学院审核账号可下载学生的综测证明材料（业务类型 `ASSESSMENT`） | 已实现 |
 | GET | `/timeline/week` | 按周聚合课程、实验课、实验计划与截止时间 | 已实现 |
 | GET | `/semesters` | 学期列表（学年、学期、开学日期、总周数） | 已实现 |
 | GET | `/semesters/current` | 当前学期；前端据此计算第几周 | 已实现 |
@@ -90,7 +90,7 @@
 - 德育=记实 70 分-扣分+同学互评（≤10）+教师评议（≤20），总分限定 0–100；≥90 优秀、≥80 良好、≥60 合格、<60 不合格。
 - 综合评价成绩=学业水平（学业中心学分加权平均分）×90%+素质能力×10%；学业成绩未录入时总分为空，前端显示“待录入”，不猜测换算口径。
 - 记录状态流转：`DRAFT`（草稿，不计入汇总）→ `PENDING`（已提交，待学院审核）→ `APPROVED`（学院通过）/ `REJECTED`（学院退回，必须填写意见，可修改后重新提交）；`CONFIRMED` 作为兼容的历史已确认状态。删除采用逻辑删除。
-- 审核权限：`POST /assessment/records/{id}/review` 与 `GET /assessment/review/pending`（学院审核台，跨学生列出全部待审记录，含学生学号/姓名）仅限 `REVIEWER` 角色账号调用，学生账号调用返回业务错误；审核人默认取当前审核账号的显示名。开发环境演示账号：学生 `2024000000`、学院审核 `8888000000`（密码均为 `Sdu@2026`）。
+- 审核权限：`POST /assessment/records/{id}/review` 与 `GET /assessment/review/pending`（学院审核台，跨学生列出全部待审记录，含学生学号/姓名与证明材料文件名 `evidenceName`）仅限 `REVIEWER` 角色账号调用，学生账号调用返回业务错误；审核人默认取当前审核账号的显示名。审核员可经 `GET /files/{id}/download` 直接下载待审记录的证明材料。开发环境演示账号：学生 `2024000000`、学院审核 `8888000000`（密码均为 `Sdu@2026`）。
 
 ## 知识库约定
 

@@ -45,6 +45,7 @@ const reviewTarget = ref<AssessmentRecord | null>(null)
 const reviewSaving = ref(false)
 const reviewForm = ref({ comment: '', reviewer: '' })
 const reviewStudent = ref('')
+const reviewEvidenceName = ref('')
 const userStore = useUserStore()
 const isReviewer = computed(() => userStore.isReviewer)
 const pendingItems = ref<AssessmentReviewPendingItem[]>([])
@@ -324,10 +325,11 @@ function submitAllRecords() {
     },
   })
 }
-function openReview(record: AssessmentRecord, studentLabel = '') {
+function openReview(record: AssessmentRecord, studentLabel = '', evidenceName = '') {
   reviewTarget.value = record
   reviewForm.value = { comment: '', reviewer: '' }
   reviewStudent.value = studentLabel
+  reviewEvidenceName.value = evidenceName
   reviewOpen.value = true
 }
 function pendingLabel(item: AssessmentReviewPendingItem) {
@@ -410,7 +412,7 @@ onMounted(refresh)
         <text data-label="提交时间" class="pending-time">{{ item.record.submittedAt ? item.record.submittedAt.replace('T', ' ').slice(0, 16) : '—' }}</text>
         <view class="row-actions">
           <button v-if="item.record.evidenceAttachmentId" class="text-button" @click="viewEvidence(item.record)">材料</button>
-          <button class="text-button review" @click="openReview(item.record, pendingLabel(item))">审核</button>
+          <button class="text-button review" @click="openReview(item.record, pendingLabel(item), item.evidenceName || '')">审核</button>
         </view>
       </view>
     </view>
@@ -564,7 +566,13 @@ onMounted(refresh)
         <view class="review-line"><text>学生</text><strong>{{ reviewStudent || '—' }}</strong></view>
         <view class="review-line"><text>申报内容</text><strong>{{ recordDetail(reviewTarget) || '—' }}</strong></view>
         <view class="review-line"><text>提交时间</text><strong>{{ reviewTarget.submittedAt ? reviewTarget.submittedAt.replace('T', ' ').slice(0, 16) : '—' }}</strong></view>
-        <view class="review-line"><text>证明材料</text><strong>{{ reviewTarget.evidenceAttachmentId ? '已上传，可点列表「材料」查看' : '未上传' }}</strong></view>
+        <view class="review-line"><text>证明材料</text>
+          <view v-if="reviewTarget.evidenceAttachmentId" class="evidence-view">
+            <text class="evidence-name">{{ reviewEvidenceName || `附件 #${reviewTarget.evidenceAttachmentId}` }}</text>
+            <button class="text-button" @click="viewEvidence(reviewTarget)">下载查看</button>
+          </view>
+          <strong v-else>未上传</strong>
+        </view>
       </view>
       <view class="form-grid">
         <label class="full">审核人（可选，默认取当前审核账号）<input v-model="reviewForm.reviewer" placeholder="例如：计算机学院学工办" /></label>
@@ -596,6 +604,7 @@ button{font-size:14px}.hero-meta{font-size:13px}.hero-main p{font-size:13px}.sma
 .item-hint{font-size:13px}.item-hint strong{font-size:13px}.error-line{font-size:13px}
 .evidence-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.evidence-name{font-size:13px;color:#36506f;word-break:break-all}
 .review-modal{width:min(600px,100%)}.review-summary{display:grid;gap:8px;padding:13px;background:#f7f9fc;border-radius:11px;margin-bottom:13px}.review-line{display:flex;justify-content:space-between;gap:14px;font-size:13px}.review-line text{color:var(--muted);flex-shrink:0}.review-line strong{color:var(--ink);font-weight:600;text-align:right;line-height:1.6}
+.evidence-view{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap;min-width:0}
 .review-note{padding:10px 12px;background:#fff7e6;border-radius:10px;color:#8a7a5a;font-size:12px;line-height:1.7;margin-top:12px}
 .review-desk{margin-top:15px;padding:20px;border-top:3px solid #7b52d9}.pending-list{display:grid;gap:0}.pending-row{display:grid;grid-template-columns:minmax(220px,1.5fr) 80px minmax(130px,auto) auto;gap:10px;align-items:center;padding:13px 12px;border-bottom:1px solid var(--line);font-size:13px}.pending-row:last-child{border-bottom:0}.pending-main{display:grid;gap:3px;min-width:0}.pending-main strong{font-size:14px}.pending-main small{color:#8a99ad;font-size:12px;line-height:1.5}.pending-student{display:flex;align-items:center;gap:7px}.pending-name{padding:2px 8px;background:#f1ecfb;color:#7b52d9;border-radius:999px;font-size:11px}.pending-student small{color:#8a99ad;font-size:11px}.pending-time{color:#536b8c;font-size:12px}
 @media(max-width:800px){.pending-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pending-main{grid-column:1/-1}.pending-row>text:before{content:attr(data-label) '：';color:#96a3b5;font-size:11px}.row-actions{justify-content:flex-end}}

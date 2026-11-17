@@ -118,7 +118,7 @@ export interface AssessmentRecord {
   evidenceAttachmentId?:number; note?:string; createdAt?:string; updatedAt?:string
 }
 export interface AssessmentReviewPayload { decision:'APPROVED'|'REJECTED'; comment?:string; reviewer?:string }
-export interface AssessmentReviewPendingItem { record:AssessmentRecord; studentUserId:number; studentNo?:string; studentName?:string }
+export interface AssessmentReviewPendingItem { record:AssessmentRecord; studentUserId:number; studentNo?:string; studentName?:string; evidenceName?:string }
 export interface AssessmentCategoryScore {
   code:string; name:string; cap:number; baseCap:number; achievementCap:number
   baseScore:number; achievementScore:number; score:number
