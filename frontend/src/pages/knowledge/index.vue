@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
 import { courseApi, downloadKnowledge, exportKnowledge, knowledgeApi, uploadKnowledge } from '../../api'
-import type { Course, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeDocument } from '../../types/api'
+import type { Course, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeDocument, SharedKnowledgeView } from '../../types/api'
 
 type AddMode = 'FILE' | 'IMAGE' | 'NOTE'
 
@@ -44,6 +44,50 @@ const askResult = ref<KnowledgeAskResult | null>(null)
 const capabilities = ref<KnowledgeCapabilities | null>(null)
 const ocrGuideOpen = ref(false)
 const exporting = ref(false)
+
+// ---------- 资料分享 ----------
+const shareOpen = ref(false)
+const shareDoc = ref<KnowledgeDocument | null>(null)
+const shareCode = ref('')
+const shareSaving = ref(false)
+const sharedLookupOpen = ref(false)
+const sharedLookupCode = ref('')
+const sharedResult = ref<SharedKnowledgeView | null>(null)
+const sharedLoading = ref(false)
+
+/** 打开分享：生成或取回当前有效分享码（后端幂等） */
+async function openShare(doc: KnowledgeDocument) {
+  shareDoc.value = doc
+  shareCode.value = ''
+  shareOpen.value = true
+  shareSaving.value = true
+  try {
+    const result = await knowledgeApi.share(doc.id)
+    shareCode.value = result.code
+  } catch (error) { toast(error); shareOpen.value = false } finally { shareSaving.value = false }
+}
+async function revokeCurrentShare() {
+  if (!shareDoc.value) return
+  try {
+    await knowledgeApi.revokeShare(shareDoc.value.id)
+    shareCode.value = ''
+    shareOpen.value = false
+    toast('分享已撤销，对方将无法再凭码查看')
+  } catch (error) { toast(error) }
+}
+function copyShareCode() {
+  const code = shareCode.value
+  if (!code) return
+  navigator.clipboard?.writeText(code).then(() => toast('分享码已复制')).catch(() => toast('请手动复制分享码'))
+}
+async function lookupShared() {
+  const code = sharedLookupCode.value.trim()
+  if (!code) { toast('请输入分享码'); return }
+  sharedLoading.value = true
+  try {
+    sharedResult.value = await knowledgeApi.sharedView(code)
+  } catch (error) { toast(error); sharedResult.value = null } finally { sharedLoading.value = false }
+}
 
 function blankMeta(): MetaForm { return { title: '', content: '', courseId: null, semester: '', projectName: '', keywords: '', summary: '' } }
 function toast(value: unknown) { uni.showToast({ title: value instanceof Error ? value.message : String(value), icon: 'none' }) }
@@ -257,6 +301,7 @@ onMounted(async () => {
     <view class="filter-row">
       <input v-model="query" class="search-input" placeholder="搜索标题、正文、关键词、摘要…" @keyup.enter="applyFilters" />
       <button class="primary" @click="applyFilters">搜索</button>
+      <button class="ghost" @click="sharedLookupOpen = true; sharedResult = null; sharedLookupCode = ''">凭码查看</button>
       <select v-model="courseFilter" class="filter-select" @change="applyFilters">
         <option :value="null">全部课程</option>
         <option v-for="course in courses" :key="course.id" :value="course.id">{{ course.courseName }}</option>
@@ -292,6 +337,7 @@ onMounted(async () => {
           <button class="text-button" @click="download(doc)">下载</button>
           <button class="text-button" @click="openEdit(doc)">编辑</button>
           <button v-if="doc.indexStatus !== 'INDEXED' && doc.docType === 'FILE'" class="text-button" @click="reindexDoc(doc)">重建索引</button>
+          <button class="text-button" @click="openShare(doc)">分享</button>
           <button class="text-button delete" @click="removeDoc(doc)">删除</button>
         </view>
       </view>
@@ -473,6 +519,54 @@ onMounted(async () => {
       </view>
     </view>
   </view>
+
+  <!-- 分享资料：生成/查看分享码 -->
+  <view v-if="shareOpen" class="overlay" @click.self="shareOpen = false">
+    <view class="modal share-modal">
+      <view class="panel-head">
+        <view><h3>分享资料</h3><p>{{ shareDoc?.title || '' }}</p></view>
+        <text class="close" @click="shareOpen = false">×</text>
+      </view>
+      <view v-if="shareSaving" class="share-loading">正在生成分享码…</view>
+      <template v-else-if="shareCode">
+        <view class="share-code-box">
+          <text class="share-code">{{ shareCode }}</text>
+          <button class="ghost" @click="copyShareCode">复制</button>
+        </view>
+        <p class="share-note">把分享码告诉同学，对方在知识库点「凭码查看」即可浏览该资料的摘要与要点片段；仅分享摘要，不含全文与附件。</p>
+        <view class="modal-actions">
+          <button class="ghost" @click="revokeCurrentShare">撤销分享</button>
+          <button class="primary" @click="shareOpen = false">完成</button>
+        </view>
+      </template>
+    </view>
+  </view>
+
+  <!-- 凭码查看：输入他人分享码浏览资料摘要 -->
+  <view v-if="sharedLookupOpen" class="overlay" @click.self="sharedLookupOpen = false">
+    <view class="modal share-modal">
+      <view class="panel-head">
+        <view><h3>凭码查看</h3><p>输入同学分享的资料码，查看摘要与要点片段。</p></view>
+        <text class="close" @click="sharedLookupOpen = false">×</text>
+      </view>
+      <view class="lookup-row">
+        <input v-model="sharedLookupCode" placeholder="分享码，例如 K7M2PQ9A" @keyup.enter="lookupShared" />
+        <button class="primary" :disabled="sharedLoading" @click="lookupShared">{{ sharedLoading ? '查询中…' : '查看' }}</button>
+      </view>
+      <view v-if="sharedResult" class="shared-view">
+        <view class="shared-head">
+          <text class="badge type">{{ sharedResult.docType }}</text>
+          <strong>{{ sharedResult.title }}</strong>
+        </view>
+        <small class="shared-owner">{{ sharedResult.ownerName || '同学' }} 分享</small>
+        <p v-if="sharedResult.summary" class="doc-summary">{{ sharedResult.summary }}</p>
+        <p v-if="sharedResult.snippet" class="doc-snippet">{{ sharedResult.snippet }}</p>
+        <view v-if="sharedResult.keywords?.length" class="chip-row">
+          <text v-for="keyword in sharedResult.keywords" :key="keyword" class="chip">{{ keyword }}</text>
+        </view>
+      </view>
+    </view>
+  </view>
 </AppShell>
 </template>
 
@@ -485,6 +579,15 @@ button{font-size:14px;font-weight:650;padding:10px 15px;border-radius:11px;curso
 .cap-strip.off{background:#fff7e6;border-left-color:#e0a02c}
 .cap-copy{display:grid;gap:4px;min-width:0}.cap-copy strong{font-size:14px;color:var(--ink)}.cap-copy small{font-size:13px;color:#6a7a91;line-height:1.55}
 .cap-button{white-space:nowrap;padding:8px 12px;font-size:13px}
+.share-modal{width:min(520px,100%)}.share-loading{padding:26px 0;text-align:center;color:var(--muted);font-size:13px}
+.share-code-box{display:flex;align-items:center;justify-content:center;gap:12px;padding:16px;background:#f1f6ff;border-radius:12px}
+.share-code{font-size:26px;font-weight:750;letter-spacing:.18em;color:var(--primary);font-family:'Courier New',monospace}
+.share-note{margin:12px 0 0;color:var(--muted);font-size:12px;line-height:1.7}
+.lookup-row{display:flex;gap:8px}.lookup-row input{flex:1;height:40px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;padding:0 11px;font-size:14px;color:var(--ink)}
+.shared-view{display:grid;gap:8px;padding:14px;background:#f7f9fc;border-radius:11px;margin-top:12px}
+.shared-head{display:flex;align-items:center;gap:8px}.shared-head strong{font-size:15px;color:var(--ink);line-height:1.5}
+.shared-owner{color:#8a99ad;font-size:11px}
+.shared-view .doc-summary,.shared-view .doc-snippet{margin:0;color:#536b8c;font-size:12px;line-height:1.7;word-break:break-all}
 .export-button{white-space:nowrap}
 .filter-row{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-bottom:15px}.search-input{flex:1;min-width:200px;height:40px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;padding:0 12px;color:var(--ink);font-size:14px}.filter-select{height:40px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;color:var(--ink);font-size:13px;padding:0 8px;max-width:160px}
 .empty{padding:40px 16px;text-align:center;color:var(--muted)}.empty strong{display:block;color:var(--ink);margin-bottom:7px;font-size:16px}.empty p{font-size:14px;line-height:1.7;margin:0}

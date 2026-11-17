@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeExportParams, DashboardView } from '../types/api'
+import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView } from '../types/api'
 
 export const authApi = {
   login: (studentNo: string, password: string) => request<LoginResult>({ url: '/auth/login', method: 'POST', data: { studentNo, password } }),
@@ -108,6 +108,9 @@ export const knowledgeApi = {
   update:(id:number,data:KnowledgeMetaPayload)=>request<KnowledgeDocument>({url:`/knowledge/documents/${id}`,method:'PUT',data}),
   remove:(id:number)=>request<void>({url:`/knowledge/documents/${id}`,method:'DELETE'}),
   reindex:(id:number)=>request<KnowledgeDocument>({url:`/knowledge/documents/${id}/reindex`,method:'POST'}),
+  share:(id:number)=>request<KnowledgeShareInfo>({url:`/knowledge/documents/${id}/share`,method:'POST'}),
+  revokeShare:(id:number)=>request<void>({url:`/knowledge/documents/${id}/share`,method:'DELETE'}),
+  sharedView:(code:string)=>request<SharedKnowledgeView>({url:`/knowledge/shared/${encodeURIComponent(code)}`,method:'GET'}),
   ask:(question:string)=>request<KnowledgeAskResult>({url:'/knowledge/ask',method:'POST',data:{question}}),
   capabilities:()=>request<KnowledgeCapabilities>({url:'/knowledge/capabilities',method:'GET'}),
   createNote:(data:{title?:string;content:string}&KnowledgeMetaPayload)=>request<KnowledgeDocument>({url:'/knowledge/note',method:'POST',data}),

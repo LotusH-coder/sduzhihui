@@ -96,8 +96,9 @@
 
 ## 知识库约定
 
-- 资料入口两类：`POST /knowledge/upload`（文件，PDF/TXT/MD 提取正文；图片需本机 OCR；docx/pptx/xlsx 等仅存档）与 `POST /knowledge/note`（文本笔记，后端生成 Markdown 文件存档后关联）。均复用统一文件服务，`attachment_id` 必填。
+- 资料入口两类：`POST /knowledge/upload`（文件，PDF/TXT/MD 提取正文；图片需本机 OCR，未配置时如实标记 `FAILED` 入库，配置后可重建索引补全；docx/pptx/xlsx 等仅存档）与 `POST /knowledge/note`（文本笔记，后端生成 Markdown 文件存档后关联）。均复用统一文件服务，`attachment_id` 必填。
 - `index_status` 如实反映提取结果：`INDEXED`（正文已建 ngram 全文索引）、`FAILED`（提取失败，如扫描件或 OCR 未配置，可 `POST /knowledge/documents/{id}/reindex` 重试）、`ARCHIVED_ONLY`（该类型不支持内容提取，仅按标题/关键词/摘要检索）。系统不生成虚假正文。
+- 资料分享：`POST /knowledge/documents/{id}/share` 生成 8 位分享码（重复调用幂等），`DELETE` 撤销；`GET /knowledge/shared/{code}` 免登录只读返回标题、类型、摘要、关键词与要点片段（600 字），不含全文与附件。
 - 检索：`GET /knowledge/documents?query=&courseId=&semester=&docType=&indexStatus=&page=&size=`，全文走 `MATCH ... AGAINST ... IN BOOLEAN MODE`（ngram 分词，支持中文），并以 `summary/project_name/keywords` 的 `LIKE` 兜底覆盖仅存档文档；有查询词时按相关度排序。
 - 问答 `POST /knowledge/ask` 为检索式来源追溯：只返回知识库中真实命中的文档片段（附文档 ID 与附件下载），整句未命中时按分词降级重试，仍无结果则 `answered=false` 并如实提示；不接 AI 生成，绝不编造答案。
 - 元数据（标题/课程/学期/项目名/关键词/摘要）通过 `PUT /knowledge/documents/{id}` 更新；关联课程会校验属主，并在未显式指定学期时自动继承课程的学期字段。关键词按中英文逗号/分号切分，去重后最多 10 个。

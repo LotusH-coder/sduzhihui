@@ -167,6 +167,8 @@ export interface KnowledgeAnswerSource {
 }
 export interface KnowledgeAskResult { question:string; answered:boolean; message:string; sources:KnowledgeAnswerSource[] }
 export interface OcrCapability { configured:boolean; provider:string; language:string; message:string }
+export interface KnowledgeShareInfo { code:string; createdAt?:string }
+export interface SharedKnowledgeView { title:string; docType:string; summary?:string; keywords:string[]; snippet?:string; ownerName?:string; createdAt?:string }
 export interface KnowledgeCapabilities {
   ocr:OcrCapability
   supportedExtract:string[]

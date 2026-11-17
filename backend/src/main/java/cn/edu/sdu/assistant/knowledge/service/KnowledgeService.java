@@ -14,8 +14,14 @@ import cn.edu.sdu.assistant.knowledge.dto.KnowledgeDocumentView;
 import cn.edu.sdu.assistant.knowledge.dto.KnowledgeNoteRequest;
 import cn.edu.sdu.assistant.knowledge.dto.KnowledgeSearchRow;
 import cn.edu.sdu.assistant.knowledge.dto.KnowledgeUpdateRequest;
+import cn.edu.sdu.assistant.knowledge.dto.SharedKnowledgeView;
 import cn.edu.sdu.assistant.knowledge.entity.KnowledgeDocument;
+import cn.edu.sdu.assistant.knowledge.entity.KnowledgeShare;
 import cn.edu.sdu.assistant.knowledge.mapper.KnowledgeDocumentMapper;
+import cn.edu.sdu.assistant.knowledge.mapper.KnowledgeShareMapper;
+import cn.edu.sdu.assistant.user.entity.User;
+import cn.edu.sdu.assistant.user.mapper.UserMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -42,6 +48,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -66,12 +73,16 @@ public class KnowledgeService {
     private static final int SNIPPET_LENGTH = 220;
     private static final int ASK_SOURCE_LIMIT = 5;
     private static final int EXPORT_LIMIT = 5000;
+    /** 分享可见的正文片段长度 */
+    private static final int SHARED_SNIPPET_LENGTH = 600;
     private static final DateTimeFormatter EXPORT_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private final KnowledgeDocumentMapper documents;
+    private final KnowledgeShareMapper shares;
     private final LocalFileService files;
     private final FileAttachmentMapper attachments;
     private final CourseMapper courses;
+    private final UserMapper users;
     private final OcrService ocr;
 
     // ---------- 入库 ----------
@@ -218,6 +229,72 @@ public class KnowledgeService {
                 .toList();
         return new KnowledgeAskResult(question, true,
                 "以下内容摘自你的知识库，共 " + sources.size() + " 条来源，可下载附件核对原文。", sources);
+    }
+
+    // ---------- 资料分享 ----------
+
+    /** 生成或返回当前有效的分享码（每条文档至多一个有效分享，重复点分享幂等返回同一码） */
+    @Transactional
+    public Map<String, Object> share(Long id) {
+        KnowledgeDocument doc = requireOwned(id);
+        KnowledgeShare existing = activeShare(id);
+        if (existing != null) {
+            return Map.of("code", existing.getShareCode(), "createdAt", existing.getCreatedAt());
+        }
+        KnowledgeShare share = new KnowledgeShare();
+        share.setDocId(id);
+        share.setOwnerId(doc.getUserId());
+        share.setShareCode(generateShareCode());
+        share.setCreatedAt(LocalDateTime.now());
+        shares.insert(share);
+        return Map.of("code", share.getShareCode(), "createdAt", share.getCreatedAt());
+    }
+
+    /** 撤销分享码；未分享或已撤销时幂等返回 */
+    @Transactional
+    public void revokeShare(Long id) {
+        requireOwned(id);
+        KnowledgeShare share = activeShare(id);
+        if (share != null) {
+            share.setRevokedAt(LocalDateTime.now());
+            shares.updateById(share);
+        }
+    }
+
+    /** 凭分享码查看资料摘要与要点片段（免登录只读，不含正文全文与附件下载） */
+    public SharedKnowledgeView sharedView(String code) {
+        String normalized = code == null ? "" : code.trim().toUpperCase(Locale.ROOT);
+        KnowledgeShare share = shares.selectOne(Wrappers.<KnowledgeShare>lambdaQuery()
+                .eq(KnowledgeShare::getShareCode, normalized)
+                .isNull(KnowledgeShare::getRevokedAt)
+                .last("LIMIT 1"));
+        if (share == null) throw new BusinessException("分享码无效或已撤销");
+        KnowledgeDocument doc = documents.selectById(share.getDocId());
+        if (doc == null) throw new BusinessException("分享的资料已被删除");
+        User owner = users.selectById(doc.getUserId());
+        String ownerName = owner == null || owner.getDisplayName() == null ? "" : owner.getDisplayName();
+        return new SharedKnowledgeView(doc.getTitle(),
+                "NOTE".equals(doc.getDocType()) ? "笔记" : "文件",
+                doc.getSummary(),
+                KnowledgeSnippets.parseKeywordsJson(doc.getKeywords()),
+                doc.getContentText() == null ? null : KnowledgeSnippets.snippet(doc.getContentText(), null, SHARED_SNIPPET_LENGTH),
+                ownerName, doc.getCreatedAt());
+    }
+
+    private KnowledgeShare activeShare(Long docId) {
+        return shares.selectOne(Wrappers.<KnowledgeShare>lambdaQuery()
+                .eq(KnowledgeShare::getDocId, docId)
+                .isNull(KnowledgeShare::getRevokedAt)
+                .last("LIMIT 1"));
+    }
+
+    /** 8 位分享码，去掉易混淆的 I/O/0/1 等字符 */
+    private String generateShareCode() {
+        String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        SecureRandom random = new SecureRandom();
+        StringBuilder builder = new StringBuilder(8);
+        for (int i = 0; i < 8; i++) builder.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        return builder.toString();
     }
 
     // ---------- 能力探测（OCR 引导） ----------
@@ -390,7 +467,8 @@ public class KnowledgeService {
             }
             if (name.matches(".*\\.(png|jpg|jpeg|webp|bmp)$")) {
                 if (!ocr.configured()) {
-                    throw new BusinessException("图片识别需要本地 OCR：请先配置 TESSERACT_COMMAND，或改用 PDF/文本笔记");
+                    // OCR 未配置时如实标记 FAILED 并入库（前端会提示配置引导），配置后可重建索引补全
+                    return new IndexResult(null, "FAILED");
                 }
                 String text = ocr.recognize(path).trim();
                 return text.isEmpty() ? new IndexResult(null, "FAILED") : new IndexResult(text, "INDEXED");

@@ -6,6 +6,7 @@ import cn.edu.sdu.assistant.knowledge.dto.KnowledgeAskResult;
 import cn.edu.sdu.assistant.knowledge.dto.KnowledgeDocumentView;
 import cn.edu.sdu.assistant.knowledge.dto.KnowledgeNoteRequest;
 import cn.edu.sdu.assistant.knowledge.dto.KnowledgeUpdateRequest;
+import cn.edu.sdu.assistant.knowledge.dto.SharedKnowledgeView;
 import cn.edu.sdu.assistant.knowledge.service.KnowledgeService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -106,6 +107,25 @@ public class KnowledgeController {
     @PostMapping("/documents/{id}/reindex")
     public ApiResponse<KnowledgeDocumentView> reindex(@PathVariable Long id) {
         return ApiResponse.ok(service.reindex(id));
+    }
+
+    /** 生成或返回当前有效的分享码（重复调用幂等） */
+    @PostMapping("/documents/{id}/share")
+    public ApiResponse<Map<String, Object>> share(@PathVariable Long id) {
+        return ApiResponse.ok(service.share(id));
+    }
+
+    /** 撤销分享码；未分享或已撤销时幂等返回 */
+    @DeleteMapping("/documents/{id}/share")
+    public ApiResponse<Void> revokeShare(@PathVariable Long id) {
+        service.revokeShare(id);
+        return ApiResponse.ok(null);
+    }
+
+    /** 凭分享码查看资料摘要（免登录，白名单放行） */
+    @GetMapping("/shared/{code}")
+    public ApiResponse<SharedKnowledgeView> sharedView(@PathVariable String code) {
+        return ApiResponse.ok(service.sharedView(code));
     }
 
     @PostMapping("/ask")
