@@ -178,6 +178,11 @@ export interface KnowledgeCapabilities {
 }
 export interface KnowledgeExportParams { query?:string; courseId?:number; semester?:string; docType?:string; indexStatus?:string }
 
+// ---------- AI 助手 ----------
+export interface AiTool { code:string; name:string; description:string; source:string }
+export interface AiQueryRow { id:number; primary:string; secondary:string; tertiary:string }
+export interface AiQueryResult { tool:string; keyword:string; source:string; items:AiQueryRow[]; count:number; answered?:boolean; message?:string }
+
 // ===== Dashboard 聚合 =====
 export interface DashboardView {
   information: { pending:number; unread:number; todayNew:number; dueSoon:number; deadlines:InformationView[]; notificationUnread:number; [k:string]: unknown }

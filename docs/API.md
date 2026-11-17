@@ -16,7 +16,9 @@
 | GET/POST | `/tasks` | 查询/创建待办 | 已实现基础版 |
 | GET | `/calendar/events/upcoming` | 未来日程 | 已实现基础版 |
 | POST | `/calendar/events` | 创建日程 | 已实现基础版 |
-| GET | `/ai/status` | AI 配置状态，不泄漏密钥 | 已实现 |
+| GET | `/ai/status` | AI 配置状态，不泄漏密钥（免登录） | 已实现 |
+| GET | `/ai/tools` | 只读查询工具清单（待办/日程/信息/学业/知识库），需登录 | 已实现 |
+| POST | `/ai/tools/{code}/invoke` | 执行只读查询：返回本人数据实时检索结果（统一行结构 `primary/secondary/tertiary`）并标注数据来源；不做模型生成、不编造内容 | 已实现 |
 | GET/POST | `/courses` | 查询/创建当前用户课程 | 已实现 |
 | PUT | `/courses/{id}` | 编辑课程 | 已实现 |
 | GET/POST | `/courses/{id}/schedules` | 查询/创建课程上课安排 | 已实现 |

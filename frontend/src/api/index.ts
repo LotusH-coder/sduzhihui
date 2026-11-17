@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView } from '../types/api'
+import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
 
 export const authApi = {
   login: (studentNo: string, password: string) => request<LoginResult>({ url: '/auth/login', method: 'POST', data: { studentNo, password } }),
@@ -8,6 +8,12 @@ export const authApi = {
 }
 export const semesterApi = { current: () => request<Semester>({ url: '/semesters/current', method: 'GET' }), list: () => request<Semester[]>({ url: '/semesters', method: 'GET' }) }
 export const taskApi = { list: () => request<TodoItem[]>({ url: '/tasks', method: 'GET' }) }
+export const aiApi = {
+  status:()=>request<{configured:boolean;message:string}>({url:'/ai/status',method:'GET'}),
+  tools:()=>request<AiTool[]>({url:'/ai/tools',method:'GET'}),
+  invoke:(code:string,keyword?:string)=>request<AiQueryResult>({url:`/ai/tools/${code}/invoke`,method:'POST',data:{keyword:keyword||''}}),
+}
+
 export const calendarApi = {
   list:(params:{from?:string;to?:string;eventType?:string})=>{
     const qs=Object.entries(params).filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`${k}=${encodeURIComponent(String(v))}`).join('&')
