@@ -140,6 +140,30 @@ export function downloadKnowledge(attachmentId:number):Promise<void>{
   return new Promise((resolve,reject)=>uni.downloadFile({url:`${import.meta.env.VITE_API_BASE_URL||'/api'}/files/${attachmentId}/download`,header:{Authorization:`Bearer ${token}`},success:()=>resolve(),fail:reject}))
   // #endif
 }
+/** 在线预览：拉取 inline 文件流并在新窗口展示（图片/PDF/文本浏览器可直接呈现） */
+export function previewFile(attachmentId:number):Promise<void>{
+  const token=uni.getStorageSync('access_token')
+  // #ifdef H5
+  return new Promise((resolve,reject)=>{
+    const xhr=new XMLHttpRequest()
+    xhr.open('GET',`${import.meta.env.VITE_API_BASE_URL||'/api'}/files/${attachmentId}/preview`)
+    xhr.responseType='arraybuffer'
+    xhr.setRequestHeader('Authorization',`Bearer ${token}`)
+    xhr.onload=()=>{ if(xhr.status!==200){reject(new Error('预览失败'));return}
+      const blob=new Blob([xhr.response])
+      const url=URL.createObjectURL(blob)
+      window.open(url,'_blank')
+      setTimeout(()=>URL.revokeObjectURL(url),60000)
+      resolve()
+    }
+    xhr.onerror=()=>reject(new Error('预览失败'))
+    xhr.send()
+  })
+  // #endif
+  // #ifndef H5
+  return new Promise((resolve,reject)=>uni.downloadFile({url:`${import.meta.env.VITE_API_BASE_URL||'/api'}/files/${attachmentId}/preview`,header:{Authorization:`Bearer ${token}`},success:()=>resolve(),fail:reject}))
+  // #endif
+}
 function downloadXlsx(path:string,fallbackName:string):Promise<void>{
   const token=uni.getStorageSync('access_token')
   const url=`${import.meta.env.VITE_API_BASE_URL||'/api'}${path}`

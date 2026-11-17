@@ -11,7 +11,8 @@
 | POST | `/auth/login` | 学号密码登录，返回访问令牌与刷新令牌 | 已实现 |
 | POST | `/auth/refresh` | 刷新令牌轮换：校验旧刷新令牌后撤销并签发新令牌对 | 已实现 |
 | POST | `/auth/logout` | 退出登录：撤销刷新令牌，使其立即失效 | 已实现 |
-| POST | `/files/upload` | 统一文件上传，字段 `file` | 已实现基础版 |
+| POST | `/files/upload` | 统一文件上传，字段 `file`；同用户上传相同内容（SHA-256 哈希一致）时直接复用已有附件记录，不重复落盘 | 已实现 |
+| GET | `/files/{id}/preview` | 在线预览附件：以 `inline` 方式返回文件流（含正确 Content-Type），浏览器可直接展示图片/PDF/文本；鉴权同下载 | 已实现 |
 | GET/POST | `/tasks` | 查询/创建待办 | 已实现基础版 |
 | GET | `/calendar/events/upcoming` | 未来日程 | 已实现基础版 |
 | POST | `/calendar/events` | 创建日程 | 已实现基础版 |
@@ -119,7 +120,7 @@
 ## 待扩展规范
 
 - 分页统一使用 `page`、`size`，返回 `records/total/current/size`。
-- 文件上传成功后写入 `file_attachment`，本地文件按用户目录隔离；对象存储接口后续扩展。
+- 文件上传成功后写入 `file_attachment`，存储经 `FileStorage` 适配器（当前实现为本地磁盘 `LocalStorage`，按用户目录隔离）；同用户上传相同内容（SHA-256）时复用已有附件记录，不重复落盘。接入云对象存储时新增适配器实现即可。
 - 所有智能提取结果默认进入待确认态；未配置 OCR 时图片记录进入 `NEEDS_OCR`，不生成虚假文本。
 - 修改分数、提交审核、删除原始资料等重要操作必须有确认或审计记录。
 

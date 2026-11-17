@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
-import { assessmentApi, downloadKnowledge, exportAssessment, uploadFile } from '../../api'
+import { assessmentApi, exportAssessment, previewFile, uploadFile } from '../../api'
 import { useUserStore } from '../../stores/user'
 import type { AssessmentCategoryRule, AssessmentItemRule, AssessmentOverview, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPendingItem, AssessmentSectionRule } from '../../types/api'
 
@@ -296,7 +296,8 @@ async function chooseEvidence() {
 function clearEvidence() { evidenceAttachmentId.value = null; evidenceName.value = '' }
 function viewEvidence(record: AssessmentRecord) {
   if (!record.evidenceAttachmentId) return
-  downloadKnowledge(record.evidenceAttachmentId).catch(toast)
+  // 在线预览：图片/PDF/文本在新窗口直接展示
+  previewFile(record.evidenceAttachmentId).catch(toast)
 }
 
 function submitOne(record: AssessmentRecord) {
@@ -569,7 +570,7 @@ onMounted(refresh)
         <view class="review-line"><text>证明材料</text>
           <view v-if="reviewTarget.evidenceAttachmentId" class="evidence-view">
             <text class="evidence-name">{{ reviewEvidenceName || `附件 #${reviewTarget.evidenceAttachmentId}` }}</text>
-            <button class="text-button" @click="viewEvidence(reviewTarget)">下载查看</button>
+            <button class="text-button" @click="viewEvidence(reviewTarget)">预览查看</button>
           </view>
           <strong v-else>未上传</strong>
         </view>
