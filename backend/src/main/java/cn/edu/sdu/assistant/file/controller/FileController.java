@@ -1,0 +1,6 @@
+package cn.edu.sdu.assistant.file.controller;
+import cn.edu.sdu.assistant.common.model.ApiResponse; import cn.edu.sdu.assistant.file.entity.FileAttachment; import cn.edu.sdu.assistant.file.service.LocalFileService; import lombok.RequiredArgsConstructor; import org.springframework.core.io.FileSystemResource; import org.springframework.http.*; import org.springframework.web.bind.annotation.*; import org.springframework.web.multipart.MultipartFile; import java.nio.charset.StandardCharsets;
+@RestController @RequestMapping("/files") @RequiredArgsConstructor
+public class FileController { private final LocalFileService service; @PostMapping("/upload") public ApiResponse<FileAttachment> upload(@RequestPart("file") MultipartFile file,@RequestParam(required=false) String businessType,@RequestParam(required=false) Long businessId){return ApiResponse.ok(service.save(file,businessType,businessId));} @GetMapping("/{id}/download") public ResponseEntity<FileSystemResource> download(@PathVariable Long id){FileAttachment a=service.requireOwned(id);return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM).header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename(a.getOriginalName(),StandardCharsets.UTF_8).build().toString()).body(service.resource(a));} }
+
+

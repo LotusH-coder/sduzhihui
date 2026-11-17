@@ -1,0 +1,464 @@
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import AppShell from '../../layouts/AppShell.vue'
+import { calendarApi, semesterApi, timelineApi } from '../../api'
+import type { CalendarEvent, Semester, TimelineItem } from '../../types/api'
+
+const semester = ref<Semester | null>(null)
+const semesterStart = ref(new Date('2026-08-31T00:00:00'))
+const totalWeeks = ref(19)
+const week = ref(1)
+const items = ref<TimelineItem[]>([])
+const events = ref<CalendarEvent[]>([])
+const loading = ref(false)
+const error = ref('')
+const filter = ref('ALL')
+const eventFilter = ref<'ALL' | 'PERSONAL' | 'DEADLINE' | 'INFORMATION'>('ALL')
+const showAdd = ref(false)
+const showEdit = ref(false)
+const editing = ref<CalendarEvent | null>(null)
+const eventTypes = ['PERSONAL', 'DEADLINE', 'INFORMATION', 'COURSE', 'LAB_CLASS', 'EXPERIMENT']
+const eventTypeLabels: Record<string, string> = { PERSONAL: '个人', DEADLINE: '截止', INFORMATION: '信息', COURSE: '课程', LAB_CLASS: '实验课', EXPERIMENT: '实验任务' }
+
+const slots = [
+  { label: '1', range: '08:00–10:00', start: 8, end: 10 },
+  { label: '2', range: '10:00–12:00', start: 10, end: 12 },
+  { label: '3', range: '14:00–16:00', start: 14, end: 16 },
+  { label: '4', range: '16:00–18:00', start: 16, end: 18 },
+  { label: '5', range: '18:00–20:00', start: 18, end: 20 },
+  { label: '6', range: '20:00–22:00', start: 20, end: 22 },
+]
+const dayNames = ['一', '二', '三', '四', '五', '六', '日']
+
+const weekStart = computed(() => {
+  const d = new Date(semesterStart.value)
+  d.setDate(d.getDate() + (week.value - 1) * 7)
+  return d
+})
+
+const days = computed(() =>
+  dayNames.map((name, i) => {
+    const d = new Date(weekStart.value)
+    d.setDate(d.getDate() + i)
+    return {
+      name,
+      date: `${d.getMonth() + 1}/${d.getDate()}`,
+      iso: d.toISOString().slice(0, 10),
+      today: new Date().toDateString() === d.toDateString(),
+    }
+  }),
+)
+
+const visibleItems = computed(() =>
+  items.value.filter((i) => {
+    if (filter.value === 'ALL') return true
+    if (filter.value === 'COURSE') return i.itemType === 'COURSE'
+    if (filter.value === 'LAB') return i.itemType === 'LAB_CLASS'
+    return i.itemType.includes('EXPERIMENT')
+  }),
+)
+
+const placed = computed(() => {
+  const map: Record<string, TimelineItem[]> = {}
+  for (const item of visibleItems.value) {
+    const start = new Date(item.startAt)
+    if (Number.isNaN(start.getTime())) continue
+    const end = new Date(item.endAt || '')
+    const startMin = start.getHours() * 60 + start.getMinutes()
+    const endMin = Number.isNaN(end.getTime()) ? startMin + 120 : Math.max(startMin + 30, end.getHours() * 60 + end.getMinutes())
+    let slotIndex = 0, best = -1
+    slots.forEach((slot, i) => {
+      const overlap = Math.max(0, Math.min(endMin, slot.end * 60) - Math.max(startMin, slot.start * 60))
+      if (overlap > best) { best = overlap; slotIndex = i }
+    })
+    if (best <= 0) { const found = slots.findIndex((s) => startMin < s.end * 60); slotIndex = found < 0 ? slots.length - 1 : found }
+    const key = `${item.weekday}-${slotIndex}`
+    const bucket = map[key] || (map[key] = [])
+    bucket.push(item)
+  }
+  return map
+})
+
+const color = (item: TimelineItem) => {
+  if (item.itemType.includes('DEADLINE')) return 'deadline'
+  if (item.itemType.includes('PLAN')) return 'plan'
+  if (item.itemType === 'LAB_CLASS') return 'lab'
+  return `course c${(item.courseId || 1) % 4}`
+}
+
+const filteredEvents = computed(() => {
+  const now = Date.now()
+  const list = eventFilter.value === 'ALL'
+    ? events.value
+    : events.value.filter((e) => e.eventType === eventFilter.value)
+  return [...list].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())
+    .map((e) => ({ ...e, past: new Date(e.startAt).getTime() < now }))
+})
+
+const form = reactive({
+  title: '', eventType: 'PERSONAL', startAt: '', endAt: '', location: '', confirmed: true,
+})
+
+function toast(value: unknown) { uni.showToast({ title: value instanceof Error ? value.message : String(value), icon: 'none' }) }
+
+async function loadWeek() {
+  loading.value = true; error.value = ''
+  try {
+    const y = weekStart.value.getFullYear()
+    const m = String(weekStart.value.getMonth() + 1).padStart(2, '0')
+    const d = String(weekStart.value.getDate()).padStart(2, '0')
+    items.value = await timelineApi.week(`${y}-${m}-${d}`, week.value)
+  } catch (e) { error.value = e instanceof Error ? e.message : '读取失败' } finally { loading.value = false }
+}
+
+async function loadEvents() {
+  try { events.value = await calendarApi.list({}) } catch (e) { toast(e) }
+}
+
+function changeWeek(delta: number) { week.value = Math.min(totalWeeks.value, Math.max(1, week.value + delta)) }
+function openImport() { uni.navigateTo({ url: '/pages/import/index' }) }
+function manageExperiments() { uni.navigateTo({ url: '/pages/experiment/index' }) }
+
+function openAdd() {
+  editing.value = null
+  Object.assign(form, { title: '', eventType: 'PERSONAL', startAt: '', endAt: '', location: '', confirmed: true })
+  showAdd.value = true
+}
+
+function openEdit(item: CalendarEvent) {
+  if (item.eventType === 'COURSE' || item.eventType === 'LAB_CLASS') {
+    toast('课程与实验课排程由课表管理')
+    return
+  }
+  editing.value = item
+  Object.assign(form, {
+    title: item.title,
+    eventType: item.eventType || 'PERSONAL',
+    startAt: toInput(item.startAt),
+    endAt: toInput(item.endAt),
+    location: item.location || '',
+    confirmed: (item.confirmed ?? 1) === 1,
+  })
+  showEdit.value = true
+}
+
+function toInput(v?: string) { return v ? (v.length === 16 ? `${v}:00` : v.replace(' ', 'T').slice(0, 16)) : '' }
+function fromInput(v: string) {
+  const raw = v.trim()
+  if (!raw) return null
+  return raw.length <= 10 ? `${raw}T00:00:00` : `${raw.replace('T', ' ')}:00`
+}
+
+async function submitAdd() {
+  if (!form.title.trim()) return toast('请填写日程标题')
+  if (!form.startAt) return toast('请选择开始时间')
+  try {
+    const start = fromInput(form.startAt)!
+    const end = form.endAt ? fromInput(form.endAt) ?? undefined : undefined
+    await calendarApi.create({
+      title: form.title.trim(),
+      eventType: form.eventType,
+      startAt: start,
+      endAt: end,
+      location: form.location.trim() || undefined,
+      confirmed: form.confirmed ? 1 : 0,
+    })
+    showAdd.value = false
+    await loadEvents()
+    toast('日程已添加')
+  } catch (e) { toast(e) }
+}
+
+async function submitEdit() {
+  if (!editing.value) return
+  try {
+    await calendarApi.update(editing.value.id, {
+      title: form.title.trim(),
+      eventType: form.eventType,
+      startAt: fromInput(form.startAt)!,
+      endAt: form.endAt ? fromInput(form.endAt) ?? undefined : undefined,
+      location: form.location.trim() || undefined,
+      confirmed: form.confirmed ? 1 : 0,
+    })
+    showEdit.value = false
+    await Promise.all([loadEvents(), loadWeek()])
+    toast('已更新')
+  } catch (e) { toast(e) }
+}
+
+async function removeEvent(item: CalendarEvent) {
+  uni.showModal({
+    title: '删除日程', content: `确认删除「${item.title}」？`,
+    success: async (r) => {
+      if (!r.confirm) return
+      try { await calendarApi.remove(item.id); await Promise.all([loadEvents(), loadWeek()]); toast('已删除') } catch (e) { toast(e) }
+    },
+  })
+}
+
+function formatRange(startAt: string, endAt?: string) {
+  const s = new Date(startAt); const e = endAt ? new Date(endAt) : null
+  const fmt = (d: Date) => `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const tm = (d: Date) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return e && e.getTime() !== s.getTime() ? `${fmt(s)} – ${tm(e)}` : fmt(s)
+}
+
+async function bootstrap() {
+  try {
+    semester.value = await semesterApi.current()
+    const start = new Date(`${semester.value.startDate}T00:00:00`)
+    if (!Number.isNaN(start.getTime())) semesterStart.value = start
+    totalWeeks.value = semester.value.totalWeeks || 19
+    const current = Math.floor((Date.now() - semesterStart.value.getTime()) / 604800000) + 1
+    week.value = Math.min(totalWeeks.value, Math.max(1, current))
+  } catch {}
+  await Promise.all([loadWeek(), loadEvents()])
+}
+
+watch(week, loadWeek)
+onMounted(bootstrap)
+</script>
+
+<template>
+<AppShell active="calendar" title="课程与日程中心" subtitle="周视图统一管理课程、实验课、任务截止和个人日程；手动添加的日程出现在下方列表里。">
+  <template #actions>
+    <view class="top-actions-local">
+      <button class="import" @click="openImport">导入课表</button>
+      <button class="ghost" @click="manageExperiments">管理实验</button>
+      <button class="add" @click="openAdd">＋ 添加日程</button>
+    </view>
+  </template>
+
+  <view class="calendar-toolbar card">
+    <view class="week-switch">
+      <button @click="changeWeek(-1)">‹</button>
+      <strong>第 {{ week }} 周</strong>
+      <small class="semester">{{ semester?.name || '当前学期' }} / 共{{ totalWeeks }}周</small>
+      <button @click="changeWeek(1)">›</button>
+    </view>
+    <view class="filters">
+      <button v-for="f in [['ALL', '全部'], ['COURSE', '课程'], ['LAB', '实验课'], ['EXPERIMENT', '实验任务']]" :key="f[0]" :class="{ active: filter === f[0] }" @click="filter = f[0]">{{ f[1] }}</button>
+    </view>
+    <view class="legend">
+      <span class="dot course"></span>课程<span class="dot lab"></span>实验课<span class="dot deadline"></span>截止
+    </view>
+  </view>
+
+  <view v-if="error" class="connection card">
+    <view><strong>统一时间线暂时不可用</strong><p>{{ error }}。请确认 MySQL 和后端已启动。</p></view>
+    <button @click="bootstrap">重新连接</button>
+  </view>
+
+  <view v-else class="schedule-shell card">
+    <view class="schedule-scroll">
+      <view class="schedule-grid">
+        <view class="corner"><small>第 {{ week }} 周</small></view>
+        <view v-for="day in days" :key="day.name" class="day-head" :class="{ today: day.today }">
+          <strong>{{ day.name }}</strong><small>{{ day.date }}</small>
+        </view>
+        <template v-for="(slot, slotIndex) in slots" :key="slot.label">
+          <view class="time-cell">
+            <strong>{{ slot.label }}</strong>
+            <small>{{ slot.range.split('–')[0] }}</small>
+            <small>{{ slot.range.split('–')[1] }}</small>
+          </view>
+          <view v-for="dayIndex in 7" :key="`${slot.label}-${dayIndex}`" class="schedule-cell">
+            <view v-for="item in (placed[`${dayIndex}-${slotIndex}`] || [])" :key="item.key" class="event-card" :class="color(item)">
+              <view class="type">{{ item.itemType === 'LAB_CLASS' ? '实验课' : item.itemType.includes('DEADLINE') ? '截止' : '课程' }}</view>
+              <strong>{{ item.title }}</strong>
+              <small>{{ item.subtitle || '未填写地点' }}</small>
+              <small>{{ String(new Date(item.startAt).getHours()).padStart(2, '0') }}:{{ String(new Date(item.startAt).getMinutes()).padStart(2, '0') }}</small>
+            </view>
+          </view>
+        </template>
+      </view>
+    </view>
+    <view v-if="loading" class="loading-cover">正在读取第 {{ week }} 周安排…</view>
+    <view v-else-if="!visibleItems.length" class="empty-hint">
+      <strong>本周还没有安排</strong>
+      <text>导入课表、手动添加日程，或等信息中心转日程。</text>
+      <view><button class="primary" @click="openImport">开始导入</button> <button class="ghost" @click="openAdd">＋ 直接添加</button></view>
+    </view>
+  </view>
+
+  <view class="events-panel card">
+    <view class="panel-head">
+      <view>
+        <h3>我的日程</h3>
+        <p>手动添加 / 从信息中心转入 / 由实验截止自动生成</p>
+      </view>
+      <button class="add" @click="openAdd">＋ 添加日程</button>
+    </view>
+    <view class="event-filters">
+      <text v-for="tab in (['ALL', 'PERSONAL', 'DEADLINE', 'INFORMATION'] as const)" :key="tab" class="chip" :class="{ active: eventFilter === tab }" @click="eventFilter = tab">{{ tab === 'ALL' ? '全部' : eventTypeLabels[tab] }}</text>
+    </view>
+    <view v-if="!filteredEvents.length" class="event-empty"><strong>还没有个人日程</strong><p>点右上角按钮添加，或从信息中心「加入日程」。</p></view>
+    <view v-else class="event-list">
+      <view v-for="ev in filteredEvents" :key="ev.id" class="event-item" :class="{ past: ev.past, readonly: ev.eventType === 'COURSE' || ev.eventType === 'LAB_CLASS' }">
+        <view class="ev-time">
+          <strong>{{ formatRange(ev.startAt, ev.endAt) }}</strong>
+          <text v-if="ev.past" class="past-badge">已过</text>
+          <text v-else-if="(ev.confirmed ?? 1) === 0" class="pending-badge">待确认</text>
+        </view>
+        <view class="ev-main">
+          <strong>{{ ev.title }}</strong>
+          <view class="ev-meta">
+            <text class="chip small">{{ eventTypeLabels[ev.eventType || 'PERSONAL'] }}</text>
+            <text v-if="ev.location" class="loc">📍 {{ ev.location }}</text>
+            <text v-if="ev.sourceType === 'INFORMATION'" class="src">来源：信息中心</text>
+          </view>
+        </view>
+        <view class="ev-actions" v-if="ev.eventType !== 'COURSE' && ev.eventType !== 'LAB_CLASS'">
+          <button class="ghost" @click="openEdit(ev)">编辑</button>
+          <button class="danger" @click="removeEvent(ev)">删除</button>
+        </view>
+        <view class="ev-actions" v-else><text class="readonly-tip">只读</text></view>
+      </view>
+    </view>
+  </view>
+
+  <view v-if="showAdd" class="mask" @click.self="showAdd = false">
+    <view class="dialog card">
+      <view class="dialog-head">
+        <view><text class="eyebrow">CALENDAR</text><h3>添加日程</h3></view>
+        <button class="close-btn" @click="showAdd = false">×</button>
+      </view>
+      <label>标题 *<input v-model="form.title" placeholder="例如：提交实验报告" /></label>
+      <label>类型
+        <view class="mini-chips">
+          <text v-for="t in (eventTypes.filter(x => x !== 'COURSE' && x !== 'LAB_CLASS'))" :key="t" class="chip small" :class="{ active: form.eventType === t }" @click="form.eventType = t">{{ eventTypeLabels[t] }}</text>
+        </view>
+      </label>
+      <view class="form-grid">
+        <view><label>开始时间 *</label><input v-model="form.startAt" type="datetime-local" /></view>
+        <view><label>结束时间</label><input v-model="form.endAt" type="datetime-local" /></view>
+      </view>
+      <label>地点<input v-model="form.location" placeholder="可选" /></label>
+      <label class="confirm"><switch :checked="form.confirmed" @change="(e: any) => form.confirmed = Boolean(e.detail.value)" /> 时间已确认无误</label>
+      <button class="submit" @click="submitAdd">保存日程</button>
+    </view>
+  </view>
+
+  <view v-if="showEdit" class="mask" @click.self="showEdit = false">
+    <view class="dialog card">
+      <view class="dialog-head">
+        <view><text class="eyebrow">CALENDAR</text><h3>编辑日程</h3></view>
+        <button class="close-btn" @click="showEdit = false">×</button>
+      </view>
+      <label>标题 *<input v-model="form.title" /></label>
+      <view class="form-grid">
+        <view><label>开始时间 *</label><input v-model="form.startAt" type="datetime-local" /></view>
+        <view><label>结束时间</label><input v-model="form.endAt" type="datetime-local" /></view>
+      </view>
+      <label>地点<input v-model="form.location" /></label>
+      <label class="confirm"><switch :checked="form.confirmed" @change="(e: any) => form.confirmed = Boolean(e.detail.value)" /> 时间已确认</label>
+      <button class="submit" @click="submitEdit">保存修改</button>
+    </view>
+  </view>
+</AppShell>
+</template>
+
+<style scoped lang="scss">
+.top-actions-local{display:flex;gap:9px}
+.top-actions-local button{padding:10px 15px;border-radius:11px;font-weight:650;font-size:14px}
+.import{background:#fff;border:1px solid var(--line);color:#36506f}
+.ghost{background:#fff;border:1px solid var(--line);color:#36506f}
+.add{background:var(--primary);color:#fff;border:0}
+.calendar-toolbar{display:flex;align-items:center;gap:24px;padding:14px 18px;margin-bottom:14px}
+.week-switch{display:flex;align-items:center;gap:12px}
+.week-switch .semester{font-size:12px;color:var(--muted)}
+.week-switch button{width:32px;height:32px;border-radius:10px;background:#edf3fc;color:var(--primary);font-size:20px}
+.filters{display:flex;gap:5px;flex:1}
+.filters button{padding:8px 12px;border-radius:10px;color:#6b7a90;background:transparent;font-size:14px;border:0;cursor:pointer}
+.filters button.active{background:#e8f1ff;color:var(--primary);font-weight:700}
+.legend{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;margin-left:5px}
+.dot.course{background:#5d94ee}.dot.lab{background:#6abc78}.dot.deadline{background:#ec5c83}
+.connection{display:flex;justify-content:space-between;align-items:center;padding:15px 18px;margin-bottom:14px}
+.connection p{display:inline;margin-left:8px;color:var(--muted);font-size:13px}
+.connection button{padding:8px 11px;border-radius:9px;color:var(--primary);font-size:14px}
+.schedule-shell{position:relative;overflow:hidden;margin-bottom:16px}
+.schedule-shell.muted{opacity:.75}
+.schedule-scroll{overflow:auto}
+.schedule-grid{display:grid;grid-template-columns:82px repeat(7,minmax(130px,1fr));min-width:1000px;background:#eef2e7;gap:1px}
+.corner,.day-head,.time-cell,.schedule-cell{background:#fff}
+.corner{display:grid;place-items:center;color:var(--muted)}
+.day-head{height:66px;display:grid;place-items:center;align-content:center;gap:3px}
+.day-head strong{font-size:17px}
+.day-head small{color:var(--muted);font-size:12px}
+.day-head.today{background:#dff3ef;color:#157c70}
+.time-cell{height:144px;display:grid;place-items:center;align-content:center}
+.time-cell strong{font-size:26px;font-weight:500}
+.time-cell small{font-size:12px;color:#667389;margin-top:5px}
+.schedule-cell{height:144px;padding:4px;background:#fffef2;display:grid;gap:4px;align-content:start}
+.event-card{padding:9px;border-radius:12px;color:#fff;display:grid;gap:4px;min-height:62px;box-shadow:0 5px 12px rgba(36,58,90,.1)}
+.event-card strong{font-size:14px;line-height:1.35}
+.event-card small{font-size:11px;opacity:.9}
+.event-card .type{font-size:10px;opacity:.78}
+.event-card.course{background:#5e94ed}.event-card.c1{background:#5e94ed}.event-card.c2{background:#8d6bd8}.event-card.c3{background:#e4765b}.event-card.c0{background:#3da5a0}
+.event-card.lab{background:#68b96f}.event-card.deadline{background:#eb4f82}.event-card.plan{background:#f0a62d}
+.loading-cover{position:absolute;inset:0;background:rgba(255,255,255,.72);display:grid;place-items:center;color:var(--primary);font-size:14px}
+.empty-hint{position:absolute;left:50%;top:160px;transform:translateX(-50%);display:grid;gap:7px;text-align:center;padding:20px 28px;border-radius:16px;background:rgba(255,255,255,.94);box-shadow:0 10px 30px rgba(25,50,90,.12)}
+.empty-hint text{color:var(--muted);font-size:13px}
+.empty-hint button{padding:8px 12px;border-radius:9px;font-size:14px;cursor:pointer}
+.empty-hint .primary{background:var(--primary);color:#fff}.empty-hint .ghost{background:#eef4fd;color:var(--primary);border:1px solid var(--line)}
+
+.events-panel{padding:20px}
+.panel-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px}
+.panel-head h3{margin:0 0 4px;font-size:17px}
+.panel-head p{margin:0;color:var(--muted);font-size:13px}
+.event-filters{display:flex;gap:7px;margin-bottom:12px}
+.chip{padding:5px 11px;border-radius:999px;background:#f2f5f9;color:#6a7a91;font-size:13px;cursor:pointer}
+.chip.active{background:var(--primary);color:#fff}
+.chip.small{font-size:12px}
+.event-empty{text-align:center;padding:40px;color:var(--muted)}
+.event-empty strong{display:block;color:var(--ink);margin-bottom:6px;font-size:16px}
+.event-empty p{margin:0;font-size:14px}
+.event-list{display:grid;gap:10px}
+.event-item{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:#fbfcfe;transition:.15s}
+.event-item:hover{background:#f4f8ff;border-color:#cfe0ff}
+.event-item.past{opacity:.6}
+.event-item.past .ev-main strong{text-decoration:line-through}
+.ev-time{min-width:180px;display:grid;gap:4px;flex-shrink:0}
+.ev-time strong{font-size:14px;color:#36506f}
+.past-badge{background:#fdecec;color:#c33b3b;padding:2px 8px;border-radius:99px;font-size:11px;width:max-content}
+.pending-badge{background:#fff2d7;color:#b17414;padding:2px 8px;border-radius:99px;font-size:11px;width:max-content}
+.ev-main{flex:1;min-width:0;display:grid;gap:6px}
+.ev-main strong{font-size:15px;color:var(--ink)}
+.ev-meta{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.ev-meta .chip{padding:3px 8px;background:#eaf2ff;color:var(--primary);font-size:11px}
+.loc,.src{font-size:12px;color:var(--muted)}
+.ev-actions{display:flex;gap:6px;flex-shrink:0}
+.ev-actions button{padding:7px 11px;border-radius:9px;font-size:13px;cursor:pointer}
+.ev-actions .ghost{background:#fff;border:1px solid var(--line);color:#52647d}
+.ev-actions .danger{background:#fdecec;color:#c33b3b;border:0}
+.readonly-tip{color:var(--muted);font-size:12px;font-style:italic}
+
+.mask{position:fixed;inset:0;background:rgba(8,24,48,.46);z-index:20;display:grid;place-items:center;padding:20px;backdrop-filter:blur(4px)}
+.dialog{width:min(560px,100%);max-height:90vh;overflow:auto;padding:25px;position:relative}
+.dialog-head{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:18px}
+.dialog-head h3{margin:7px 0;font-size:17px}
+.close-btn{position:absolute;top:16px;right:16px;background:#f1f4f8;border:0;border-radius:10px;width:36px;height:36px;font-size:22px;color:#6b7b92;cursor:pointer;display:grid;place-items:center;line-height:1}
+.dialog label{display:block;margin:12px 0 6px;font-size:14px;font-weight:650;color:#36506f}
+.dialog input{width:100%;border:1px solid var(--line);border-radius:10px;background:#fafcff;padding:10px 13px;font-size:14px;height:42px}
+.dialog .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.mini-chips{display:flex;flex-wrap:wrap;gap:5px}
+.confirm{display:flex!important;align-items:center;gap:10px;font-weight:500!important;color:#36506f!important}
+.submit{width:100%;height:46px;border-radius:12px;background:var(--primary);color:#fff;font-weight:700;margin-top:18px;font-size:15px;border:0;cursor:pointer}
+
+@media(max-width:900px){
+  .calendar-toolbar{display:grid;gap:10px;padding:12px}
+  .week-switch{justify-content:space-between}
+  .filters{overflow:auto}
+  .filters button{white-space:nowrap}
+  .legend{display:none}
+  .schedule-grid{grid-template-columns:66px repeat(7,112px);min-width:850px}
+  .schedule-cell,.time-cell{height:126px}
+  .day-head{height:58px}
+  .event-card{padding:7px}
+  .event-item{display:grid;gap:8px}
+  .ev-time{min-width:0}
+  .ev-actions{width:100%;justify-content:flex-end}
+  .top-actions-local{width:100%}.top-actions-local button{flex:1}
+}
+</style>

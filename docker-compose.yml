@@ -1,0 +1,24 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: sdu-assistant-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: sdu_assistant
+      MYSQL_USER: sdu
+      MYSQL_PASSWORD: sdu_dev_2026
+      MYSQL_ROOT_PASSWORD: root_dev_2026
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - sdu_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot_dev_2026"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  sdu_mysql_data:
+

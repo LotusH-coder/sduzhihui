@@ -1,0 +1,18 @@
+package cn.edu.sdu.assistant.common.security;
+
+import cn.edu.sdu.assistant.common.exception.BusinessException;
+
+public final class UserContext {
+    private static final ThreadLocal<Long> USER_ID = new ThreadLocal<>();
+    private static final ThreadLocal<String> ROLE = new ThreadLocal<>();
+    private UserContext() {}
+    public static void set(Long userId, String role) { USER_ID.set(userId); ROLE.set(role); }
+    public static Long requireUserId() { Long id = USER_ID.get(); if (id == null) throw new UnauthorizedException("请先登录"); return id; }
+    /** 当前登录角色：STUDENT 学生 / REVIEWER 学院审核 */
+    public static String requireRole() { requireUserId(); String role = ROLE.get(); return role == null ? "STUDENT" : role; }
+    /** 仅学院审核账号可通过，其余角色给出业务错误提示 */
+    public static void requireReviewer() {
+        if (!"REVIEWER".equals(requireRole())) throw new BusinessException("综测审核仅限学院审核账号操作");
+    }
+    public static void clear() { USER_ID.remove(); ROLE.remove(); }
+}

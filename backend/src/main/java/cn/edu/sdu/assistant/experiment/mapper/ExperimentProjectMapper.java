@@ -1,0 +1,1 @@
+package cn.edu.sdu.assistant.experiment.mapper; import cn.edu.sdu.assistant.experiment.entity.ExperimentProject; import com.baomidou.mybatisplus.core.mapper.BaseMapper; public interface ExperimentProjectMapper extends BaseMapper<ExperimentProject>{}

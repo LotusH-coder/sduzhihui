@@ -1,0 +1,314 @@
+package cn.edu.sdu.assistant.importer.service;
+
+import cn.edu.sdu.assistant.academic.dto.GradeRequest;
+import cn.edu.sdu.assistant.academic.entity.GradeRecord;
+import cn.edu.sdu.assistant.academic.service.AcademicService;
+import cn.edu.sdu.assistant.common.exception.BusinessException;
+import cn.edu.sdu.assistant.common.security.UserContext;
+import cn.edu.sdu.assistant.course.entity.Course;
+import cn.edu.sdu.assistant.course.entity.CourseSchedule;
+import cn.edu.sdu.assistant.course.mapper.CourseMapper;
+import cn.edu.sdu.assistant.course.mapper.CourseScheduleMapper;
+import cn.edu.sdu.assistant.file.entity.FileAttachment;
+import cn.edu.sdu.assistant.file.service.LocalFileService;
+import cn.edu.sdu.assistant.importer.dto.CourseScheduleCandidate;
+import cn.edu.sdu.assistant.importer.dto.GradeCandidate;
+import cn.edu.sdu.assistant.importer.dto.ImportBatchView;
+import cn.edu.sdu.assistant.importer.entity.DataImportBatch;
+import cn.edu.sdu.assistant.importer.entity.DataImportCandidate;
+import cn.edu.sdu.assistant.importer.mapper.DataImportBatchMapper;
+import cn.edu.sdu.assistant.importer.mapper.DataImportCandidateMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.text.PDFTextStripper;
+import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.math.BigDecimal;
+import java.time.LocalTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+@Service @RequiredArgsConstructor
+public class ImportService {
+    private final DataImportBatchMapper batches;
+    private final DataImportCandidateMapper candidates;
+    private final LocalFileService files;
+    private final OcrService ocr;
+    private final ObjectMapper json;
+    private final CourseMapper courses;
+    private final CourseScheduleMapper schedules;
+    private final AcademicService academic;
+
+    public Map<String, Object> capabilities() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("excel", true);
+        out.put("pdfText", true);
+        out.put("imageUpload", true);
+        out.put("ocr", ocr.capability());
+        out.put("candidateTypes", List.of("COURSE_SCHEDULE", "LAB_SCHEDULE", "GRADE", "TEXT"));
+        out.put("unsupportedTypes", Map.of("ASSESSMENT", "综测活动记录表"));
+        return out;
+    }
+
+    @Transactional
+    public ImportBatchView analyze(MultipartFile file, String importType) {
+        Long uid = UserContext.requireUserId();
+        FileAttachment attachment = files.save(file, "DATA_IMPORT", null);
+        DataImportBatch batch = new DataImportBatch();
+        batch.setUserId(uid);
+        batch.setAttachmentId(attachment.getId());
+        batch.setImportType(importType == null || importType.isBlank() ? "AUTO" : importType.trim().toUpperCase(Locale.ROOT));
+        batch.setFileName(attachment.getOriginalName());
+        batch.setStatus("ANALYZING");
+        batch.setTotalRows(0);
+        batch.setValidRows(0);
+        batches.insert(batch);
+        try {
+            String name = attachment.getOriginalName().toLowerCase(Locale.ROOT);
+            List<DataImportCandidate> rows = new ArrayList<>();
+            if (name.endsWith(".xlsx") || name.endsWith(".xls")) {
+                rows = parseWorkbook(file, batch);
+            } else if (name.endsWith(".pdf")) {
+                rows = parsePdf(file, batch);
+            } else if (name.matches(".*\\.(png|jpg|jpeg|webp|bmp)$")) {
+                rows = parseImage(attachment, batch);
+            } else {
+                throw new BusinessException("暂不支持该文件类型");
+            }
+            batch.setTotalRows(rows.size());
+            batch.setValidRows((int) rows.stream().filter(r -> "PENDING".equals(r.getStatus())).count());
+            if (!"OCR_NOT_CONFIGURED".equals(batch.getStatus()) && !"UNSUPPORTED_TYPE".equals(batch.getStatus())) {
+                batch.setStatus("PENDING_CONFIRMATION");
+            }
+            batches.updateById(batch);
+            return new ImportBatchView(batch, rows, capabilities());
+        } catch (Exception e) {
+            batch.setStatus("FAILED");
+            batch.setErrorMessage(e.getMessage());
+            batches.updateById(batch);
+            if (e instanceof BusinessException b) throw b;
+            throw new BusinessException("文件解析失败：" + e.getMessage());
+        }
+    }
+
+    private List<DataImportCandidate> parseWorkbook(MultipartFile file, DataImportBatch batch) throws Exception {
+        List<DataImportCandidate> out = new ArrayList<>();
+        try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
+            DataFormatter formatter = new DataFormatter(Locale.CHINA);
+            List<ScheduleTableParser.SheetResult> results = new ArrayList<>();
+            for (Sheet sheet : workbook) {
+                ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
+                if (result != null) results.add(result);
+            }
+            if (results.isEmpty()) {
+                List<GradeTableParser.SheetResult> gradeResults = new ArrayList<>();
+                for (Sheet sheet : workbook) {
+                    GradeTableParser.SheetResult result = GradeTableParser.detect(sheet, formatter);
+                    if (result != null) gradeResults.add(result);
+                }
+                if (!gradeResults.isEmpty()) {
+                    batch.setDetectedType("GRADE");
+                    for (GradeTableParser.SheetResult result : gradeResults) {
+                        for (GradeTableParser.ParsedRow row : result.rows()) out.add(insert(batch, row));
+                    }
+                    return out;
+                }
+                String unsupported = TableTypeDetector.detect(workbook, formatter);
+                if (unsupported == null) {
+                    throw new BusinessException("未识别到课表或成绩表结构。课表需表头包含“星期”和“课程/实验课程安排”；成绩表需包含课程名称、学分与成绩或绩点列");
+                }
+                batch.setStatus("UNSUPPORTED_TYPE");
+                batch.setDetectedType(unsupported);
+                batch.setErrorMessage("ASSESSMENT".equals(unsupported)
+                        ? "识别为综测活动记录表；综测导入将在综测模块中开放，本次未写入任何记录"
+                        : "识别为成绩表，但未找到完整的课程名称、学分与成绩或绩点列；请检查表头后重新上传");
+                batches.updateById(batch);
+                return out;
+            }
+            batch.setDetectedType(results.stream().anyMatch(r -> "LAB_SCHEDULE".equals(r.tableType())) ? "LAB_SCHEDULE" : "COURSE_SCHEDULE");
+            for (ScheduleTableParser.SheetResult result : results) {
+                for (ScheduleTableParser.ParsedRow row : result.rows()) out.add(insert(batch, row));
+            }
+        }
+        return out;
+    }
+
+    private List<DataImportCandidate> parsePdf(MultipartFile file, DataImportBatch batch) throws Exception {
+        String text;
+        try (PDDocument document = Loader.loadPDF(file.getBytes())) {
+            text = new PDFTextStripper().getText(document).trim();
+        }
+        Map<String, Object> raw = new LinkedHashMap<>();
+        raw.put("text", text);
+        Map<String, Object> parsed = new LinkedHashMap<>(raw);
+        parsed.put("sourceType", "PDF_TEXT");
+        return List.of(insert(batch, 1, "PDF", "TEXT", raw, parsed, text.isBlank() ? "NEEDS_REVIEW" : "PENDING"));
+    }
+
+    private List<DataImportCandidate> parseImage(FileAttachment file, DataImportBatch batch) throws Exception {
+        Map<String, Object> raw = Map.of("fileName", file.getOriginalName());
+        if (!ocr.configured()) {
+            batch.setStatus("OCR_NOT_CONFIGURED");
+            Map<String, Object> parsed = new LinkedHashMap<>();
+            parsed.put("text", "");
+            parsed.put("sourceType", "IMAGE_OCR");
+            parsed.put("ocrConfigured", false);
+            return List.of(insert(batch, 1, "IMAGE", "TEXT", raw, parsed, "NEEDS_OCR"));
+        }
+        String text = ocr.recognize(java.nio.file.Path.of(file.getStoragePath()));
+        Map<String, Object> parsed = new LinkedHashMap<>();
+        parsed.put("text", text);
+        parsed.put("sourceType", "IMAGE_OCR");
+        parsed.put("ocrConfigured", true);
+        return List.of(insert(batch, 1, "IMAGE", "TEXT", raw, parsed, text.isBlank() ? "NEEDS_REVIEW" : "PENDING"));
+    }
+
+    private DataImportCandidate insert(DataImportBatch batch, ScheduleTableParser.ParsedRow row) throws Exception {
+        return insert(batch, row.rowNo(), row.sheetName(), row.candidateType(), row.raw(), row.candidate(), row.status());
+    }
+
+    private DataImportCandidate insert(DataImportBatch batch, GradeTableParser.ParsedRow row) throws Exception {
+        return insert(batch, row.rowNo(), row.sheetName(), row.candidateType(), row.raw(), row.candidate(), row.status());
+    }
+
+    private DataImportCandidate insert(DataImportBatch batch, int rowNo, String sheet, String candidateType,
+                                       Object raw, Object parsed, String status) throws Exception {
+        DataImportCandidate c = new DataImportCandidate();
+        c.setBatchId(batch.getId());
+        c.setUserId(batch.getUserId());
+        c.setRowNo(rowNo);
+        c.setSourceSheet(sheet);
+        c.setCandidateType(candidateType);
+        c.setRawJson(json.writeValueAsString(raw));
+        c.setParsedJson(json.writeValueAsString(parsed));
+        c.setStatus(status);
+        candidates.insert(c);
+        return c;
+    }
+
+    public ImportBatchView get(Long id) {
+        DataImportBatch batch = requireBatch(id);
+        return new ImportBatchView(batch,
+                candidates.selectList(Wrappers.<DataImportCandidate>lambdaQuery().eq(DataImportCandidate::getBatchId, id).orderByAsc(DataImportCandidate::getRowNo)),
+                capabilities());
+    }
+
+    @Transactional
+    public CourseSchedule confirmSchedule(Long candidateId, CourseScheduleCandidate edited) throws Exception {
+        DataImportCandidate candidate = candidates.selectById(candidateId);
+        if (candidate == null || !UserContext.requireUserId().equals(candidate.getUserId())) throw new BusinessException("导入记录不存在");
+        if (!List.of("COURSE_SCHEDULE", "LAB_SCHEDULE").contains(candidate.getCandidateType())) {
+            throw new BusinessException("该记录不是课表记录，请在对应模块中确认");
+        }
+        if ("CONFIRMED".equals(candidate.getStatus())) throw new BusinessException("该记录已经确认");
+        CourseScheduleCandidate data = edited == null ? json.readValue(candidate.getParsedJson(), CourseScheduleCandidate.class) : edited;
+        if (data.weekday() == null || data.weekday() < 1 || data.weekday() > 7 || data.courseName() == null || data.courseName().isBlank()) {
+            throw new BusinessException("请补全课程名称和星期");
+        }
+        Course course = courses.selectOne(Wrappers.<Course>lambdaQuery()
+                .eq(Course::getUserId, candidate.getUserId())
+                .eq(Course::getCourseName, data.courseName().trim())
+                .eq(Course::getSemester, data.semester())
+                .last("LIMIT 1"));
+        if (course == null) {
+            course = new Course();
+            course.setUserId(candidate.getUserId());
+            course.setCourseName(data.courseName().trim());
+            course.setTeacher(data.teachers());
+            course.setSemester(data.semester());
+            courses.insert(course);
+        }
+        LocalTime start = parseTime(data.startTime());
+        LocalTime end = parseTime(data.endTime());
+        String weeks = data.weeks() == null ? "" : data.weeks().trim();
+        String scheduleType = data.scheduleType() == null ? "COURSE" : data.scheduleType();
+        CourseSchedule schedule = findExistingSchedule(course.getId(), data.weekday(), start, end, weeks, scheduleType);
+        if (schedule == null) {
+            schedule = new CourseSchedule();
+            schedule.setCourseId(course.getId());
+            schedule.setWeekday(data.weekday());
+            schedule.setStartTime(start);
+            schedule.setEndTime(end);
+            schedule.setWeeks(weeks);
+            schedule.setWeekType("ALL");
+            schedule.setScheduleType(scheduleType);
+            schedule.setLocation(data.location());
+            schedules.insert(schedule);
+        }
+        candidate.setParsedJson(json.writeValueAsString(data));
+        candidate.setStatus("CONFIRMED");
+        candidates.updateById(candidate);
+        return schedule;
+    }
+
+    @Transactional
+    public GradeRecord confirmGrade(Long candidateId, GradeCandidate edited) throws Exception {
+        DataImportCandidate candidate = candidates.selectById(candidateId);
+        if (candidate == null || !UserContext.requireUserId().equals(candidate.getUserId())) throw new BusinessException("导入记录不存在");
+        if (!"GRADE".equals(candidate.getCandidateType())) {
+            throw new BusinessException("该记录不是成绩记录，请在对应模块中确认");
+        }
+        if ("CONFIRMED".equals(candidate.getStatus())) throw new BusinessException("该记录已经确认");
+        GradeCandidate data = edited == null ? json.readValue(candidate.getParsedJson(), GradeCandidate.class) : edited;
+        String courseName = data.courseName() == null ? "" : data.courseName().trim();
+        if (courseName.isBlank()) throw new BusinessException("请填写课程名称");
+        String semester = data.semester() == null ? "" : data.semester().trim();
+        if (!semester.matches("^\\d{4}-\\d{4}-[12]$")) throw new BusinessException("学期格式应为2025-2026-1或2025-2026-2");
+        if (data.credit() == null || data.credit().signum() <= 0) throw new BusinessException("请填写大于 0 的学分");
+        if (data.passed() == null) throw new BusinessException("请明确选择是否通过，系统不会根据分数推断");
+        if (data.score() != null && (data.score().signum() < 0 || data.score().compareTo(BigDecimal.valueOf(100)) > 0)) {
+            throw new BusinessException("百分制成绩应在 0-100 之间");
+        }
+        if (data.gradePoint() != null && data.gradePoint().signum() < 0) throw new BusinessException("原始绩点不能小于 0");
+        DataImportBatch batch = batches.selectById(candidate.getBatchId());
+        GradeRequest request = new GradeRequest(data.courseCode(), courseName, semester, null,
+                data.credit(), data.score(), data.gradePoint(), data.passed(), data.includedInGpa(), true,
+                batch == null ? null : batch.getAttachmentId());
+        GradeRecord grade = academic.createGrade(request);
+        GradeCandidate saved = new GradeCandidate(data.courseCode(), courseName, semester,
+                data.credit(), data.score(), data.gradePoint(), data.passed(), data.includedInGpa());
+        candidate.setParsedJson(json.writeValueAsString(saved));
+        candidate.setStatus("CONFIRMED");
+        candidates.updateById(candidate);
+        return grade;
+    }
+
+    private CourseSchedule findExistingSchedule(Long courseId, Integer weekday, LocalTime start, LocalTime end, String weeks, String scheduleType) {
+        LambdaQueryWrapper<CourseSchedule> query = Wrappers.<CourseSchedule>lambdaQuery()
+                .eq(CourseSchedule::getCourseId, courseId)
+                .eq(CourseSchedule::getWeekday, weekday)
+                .eq(CourseSchedule::getScheduleType, scheduleType);
+        if (start == null) query.isNull(CourseSchedule::getStartTime); else query.eq(CourseSchedule::getStartTime, start);
+        if (end == null) query.isNull(CourseSchedule::getEndTime); else query.eq(CourseSchedule::getEndTime, end);
+        if (weeks.isEmpty()) query.and(w -> w.isNull(CourseSchedule::getWeeks).or().eq(CourseSchedule::getWeeks, ""));
+        else query.eq(CourseSchedule::getWeeks, weeks);
+        return schedules.selectOne(query.last("LIMIT 1"));
+    }
+
+    private LocalTime parseTime(String value) {
+        try {
+            return value == null || value.isBlank() ? null : LocalTime.parse(value);
+        } catch (Exception e) {
+            throw new BusinessException("时间格式应为 HH:mm");
+        }
+    }
+
+    private DataImportBatch requireBatch(Long id) {
+        DataImportBatch batch = batches.selectById(id);
+        if (batch == null || !UserContext.requireUserId().equals(batch.getUserId())) throw new BusinessException("导入批次不存在");
+        return batch;
+    }
+}

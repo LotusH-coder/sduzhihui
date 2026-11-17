@@ -1,0 +1,54 @@
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    context-path: /api
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+spring:
+  application:
+    name: sdu-personal-assistant
+  config:
+    import: optional:file:./.env[.properties]
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/sdu_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
+    username: ${DB_USERNAME:sdu}
+    password: ${DB_PASSWORD:sdu_dev_2026}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 100MB
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: 1
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+app:
+  storage:
+    local-path: ${FILE_STORAGE_PATH:./uploads}
+  ai:
+    base-url: ${AI_BASE_URL:}
+    api-key: ${AI_API_KEY:}
+    model: ${AI_MODEL:gpt-4o-mini}
+  information:
+    fetch-enabled: ${INFO_FETCH_ENABLED:true}
+    fetch-cron: ${INFO_FETCH_CRON:0 0 8,20 * * *}
+    max-items-per-source: ${INFO_FETCH_MAX_ITEMS:8}
+  bootstrap-demo-user: ${APP_BOOTSTRAP_DEMO_USER:true}
+  security:
+    jwt-secret: ${JWT_SECRET:sdu-assistant-dev-secret-change-before-production-2026}
+    jwt-expire-hours: ${JWT_EXPIRE_HOURS:24}
+  ocr:
+    command: ${TESSERACT_COMMAND:}
+    language: ${TESSERACT_LANGUAGE:chi_sim+eng}
+

@@ -1,0 +1,10 @@
+{
+  "name": "山大个人信息助手",
+  "appid": "__UNI__SDU_ASSISTANT",
+  "description": "山东大学学生个人信息管理平台",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "h5": { "title": "山大个人信息助手" }
+}
+

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+unpackage/
+target/
+.idea/
+.vscode/
+*.iml
+.env
+uploads/
+logs/
+work/
+frontend/.hbuilderx/
+# 含真实学生姓名/学号的敏感资料，仅限本地使用，禁止提交
+docs/项目总结/用户提供文档/第六季行走中的阅读参与证明.txt
+docs/项目总结/用户提供文档/软件园校区考场安排.txt
+

@@ -1,0 +1,516 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import AppShell from '../../layouts/AppShell.vue'
+import { courseApi, downloadKnowledge, exportKnowledge, knowledgeApi, uploadKnowledge } from '../../api'
+import type { Course, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeDocument } from '../../types/api'
+
+type AddMode = 'FILE' | 'IMAGE' | 'NOTE'
+
+interface MetaForm { title: string; content: string; courseId: number | null; semester: string; projectName: string; keywords: string; summary: string }
+
+const loading = ref(false)
+const docs = ref<KnowledgeDocument[]>([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(10)
+const query = ref('')
+const courseFilter = ref<number | null>(null)
+const typeFilter = ref('')
+const statusFilter = ref('')
+const courses = ref<Course[]>([])
+const tab = ref<'library' | 'ask'>('library')
+
+const addOpen = ref(false)
+const addMode = ref<AddMode>('FILE')
+const addSaving = ref(false)
+const addError = ref('')
+const chosenFile = ref<{ path: string; name: string } | null>(null)
+const metaForm = ref<MetaForm>(blankMeta())
+
+const editOpen = ref(false)
+const editSaving = ref(false)
+const editError = ref('')
+const editingDoc = ref<KnowledgeDocument | null>(null)
+const editForm = ref<MetaForm>(blankMeta())
+
+const detailOpen = ref(false)
+const detailLoading = ref(false)
+const detailDoc = ref<KnowledgeDocument | null>(null)
+
+const question = ref('')
+const asking = ref(false)
+const askResult = ref<KnowledgeAskResult | null>(null)
+
+const capabilities = ref<KnowledgeCapabilities | null>(null)
+const ocrGuideOpen = ref(false)
+const exporting = ref(false)
+
+function blankMeta(): MetaForm { return { title: '', content: '', courseId: null, semester: '', projectName: '', keywords: '', summary: '' } }
+function toast(value: unknown) { uni.showToast({ title: value instanceof Error ? value.message : String(value), icon: 'none' }) }
+function metaPayload(form: MetaForm) {
+  return {
+    title: form.title.trim() || undefined,
+    courseId: form.courseId ?? undefined,
+    semester: form.semester.trim() || undefined,
+    projectName: form.projectName.trim() || undefined,
+    keywords: form.keywords.trim() || undefined,
+    summary: form.summary.trim() || undefined,
+  }
+}
+
+const totalPages = computed(() => Math.max(1, Math.ceil(total.value / size.value)))
+const stats = computed(() => {
+  const indexed = docs.value.filter(doc => doc.indexStatus === 'INDEXED').length
+  const failed = docs.value.filter(doc => doc.indexStatus === 'FAILED').length
+  const archived = docs.value.filter(doc => doc.indexStatus === 'ARCHIVED_ONLY').length
+  return { indexed, failed, archived }
+})
+
+function statusLabel(doc: KnowledgeDocument) {
+  if (doc.indexStatus === 'INDEXED') return '已索引'
+  if (doc.indexStatus === 'FAILED') return '提取失败'
+  if (doc.indexStatus === 'ARCHIVED_ONLY') return '仅存档'
+  return '待处理'
+}
+function typeLabel(doc: KnowledgeDocument) { return doc.docType === 'NOTE' ? '笔记' : '文件' }
+
+async function refresh() {
+  loading.value = true
+  try {
+    const data = await knowledgeApi.list({
+      query: query.value.trim() || undefined,
+      courseId: courseFilter.value ?? undefined,
+      docType: typeFilter.value || undefined,
+      indexStatus: statusFilter.value || undefined,
+      page: page.value,
+      size: size.value,
+    })
+    docs.value = data.records || []
+    total.value = data.total
+    if (page.value > totalPages.value) { page.value = totalPages.value; await refresh() }
+  } catch (error) { toast(error) } finally { loading.value = false }
+}
+function applyFilters() { page.value = 1; refresh() }
+function clearFilters() { query.value = ''; courseFilter.value = null; typeFilter.value = ''; statusFilter.value = ''; applyFilters() }
+async function goPage(delta: number) {
+  const next = page.value + delta
+  if (next < 1 || next > totalPages.value) return
+  page.value = next
+  await refresh()
+}
+
+// ---------- 添加资料 ----------
+function openAdd(mode: AddMode) {
+  addMode.value = mode
+  metaForm.value = blankMeta()
+  chosenFile.value = null
+  addError.value = ''
+  addOpen.value = true
+}
+function pickDocument(): Promise<{ path: string; name: string }> {
+  return new Promise((resolve, reject) => uni.chooseFile({ count: 1, extension: ['pdf', 'txt', 'md', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx'], success: (r) => {
+    const files = Array.isArray(r.tempFiles) ? r.tempFiles : [r.tempFiles]
+    const file = files[0] as { path: string; name?: string }
+    resolve({ path: file.path, name: file.name || file.path.split('/').pop() || '未命名文件' })
+  }, fail: reject }))
+}
+function pickImage(): Promise<{ path: string; name: string }> {
+  return new Promise((resolve, reject) => uni.chooseImage({ count: 1, success: (r) => {
+    const path = r.tempFilePaths[0]
+    resolve({ path, name: path.split('/').pop() || '图片' })
+  }, fail: reject }))
+}
+async function chooseFile(mode: AddMode) {
+  try {
+    chosenFile.value = mode === 'IMAGE' ? await pickImage() : await pickDocument()
+    if (!metaForm.value.title) metaForm.value.title = chosenFile.value.name.replace(/\.[^.]+$/, '')
+    addError.value = ''
+  } catch { /* 用户取消选择 */ }
+}
+async function submitAdd() {
+  addSaving.value = true
+  addError.value = ''
+  try {
+    if (addMode.value === 'NOTE') {
+      if (!metaForm.value.content.trim()) { addError.value = '请输入笔记内容'; return }
+      await knowledgeApi.createNote({ ...metaPayload(metaForm.value), content: metaForm.value.content })
+    } else {
+      if (!chosenFile.value) { addError.value = addMode.value === 'IMAGE' ? '请先选择图片' : '请先选择文件'; return }
+      await uploadKnowledge(chosenFile.value.path, metaPayload(metaForm.value))
+    }
+    addOpen.value = false
+    page.value = 1
+    await refresh()
+    toast(addMode.value === 'NOTE' ? '笔记已入库' : '资料已入库')
+  } catch (error) { addError.value = error instanceof Error ? error.message : '保存失败' } finally { addSaving.value = false }
+}
+
+// ---------- 编辑 / 详情 / 删除 ----------
+function openEdit(doc: KnowledgeDocument) {
+  editingDoc.value = doc
+  editForm.value = {
+    title: doc.title, content: '', courseId: doc.courseId ?? null, semester: doc.semester || '',
+    projectName: doc.projectName || '', keywords: (doc.keywords || []).join('，'), summary: doc.summary || '',
+  }
+  editError.value = ''
+  editOpen.value = true
+}
+async function submitEdit() {
+  if (!editingDoc.value) return
+  editSaving.value = true
+  editError.value = ''
+  try {
+    await knowledgeApi.update(editingDoc.value.id, metaPayload(editForm.value))
+    editOpen.value = false
+    await refresh()
+    toast('元数据已更新')
+  } catch (error) { editError.value = error instanceof Error ? error.message : '更新失败' } finally { editSaving.value = false }
+}
+async function openDetail(doc: KnowledgeDocument) {
+  detailOpen.value = true
+  detailLoading.value = true
+  detailDoc.value = null
+  try { detailDoc.value = await knowledgeApi.detail(doc.id) } catch (error) { toast(error); detailOpen.value = false } finally { detailLoading.value = false }
+}
+async function removeDoc(doc: KnowledgeDocument) {
+  uni.showModal({
+    title: '删除确认', content: `确定删除「${doc.title}」这条资料吗？`,
+    success: async (res) => {
+      if (!res.confirm) return
+      try { await knowledgeApi.remove(doc.id); await refresh(); toast('已删除') } catch (error) { toast(error) }
+    },
+  })
+}
+async function reindexDoc(doc: KnowledgeDocument) {
+  try { await knowledgeApi.reindex(doc.id); await refresh(); toast('已重新提取正文') } catch (error) { toast(error) }
+}
+async function download(doc: KnowledgeDocument) {
+  try { await downloadKnowledge(doc.attachmentId); toast('已开始下载') } catch (error) { toast(error) }
+}
+
+// ---------- 问答 ----------
+async function doAsk() {
+  if (!question.value.trim()) { toast('请输入问题'); return }
+  asking.value = true
+  try { askResult.value = await knowledgeApi.ask(question.value.trim()) } catch (error) { toast(error) } finally { asking.value = false }
+}
+
+// ---------- 导出 / OCR 引导 ----------
+async function doExport() {
+  exporting.value = true
+  try {
+    await exportKnowledge({
+      query: query.value.trim() || undefined,
+      courseId: courseFilter.value ?? undefined,
+      docType: typeFilter.value || undefined,
+      indexStatus: statusFilter.value || undefined,
+    })
+    toast('已开始导出 Excel')
+  } catch (error) { toast(error) } finally { exporting.value = false }
+}
+function openOcrGuide() { ocrGuideOpen.value = true }
+
+onMounted(async () => {
+  await refresh()
+  try { courses.value = await courseApi.list() } catch { /* 课程列表失败不阻塞页面 */ }
+  try { capabilities.value = await knowledgeApi.capabilities() } catch { /* 能力探测失败不阻塞页面 */ }
+})
+</script>
+
+<template>
+<AppShell active="knowledge" title="个人学习知识库" subtitle="按课程、学期和项目沉淀学习资料；全文检索与问答只引用你上传的真实内容，不编造答案。">
+  <template #actions>
+    <button class="ghost head-button" @click="openAdd('NOTE')">写笔记</button>
+    <button class="primary head-button" @click="openAdd('FILE')">＋ 上传资料</button>
+  </template>
+
+  <view class="card hero">
+    <view class="hero-main">
+      <text class="eyebrow">知识库资料</text>
+      <view class="score-line"><strong>{{ total }}</strong><text>份资料</text></view>
+      <view class="hero-meta">
+        <text>本页已索引 {{ stats.indexed }} · 提取失败 {{ stats.failed }} · 仅存档 {{ stats.archived }}</text>
+      </view>
+      <p>PDF / TXT / Markdown 会提取正文并建立中文全文索引；图片需要本机 OCR 配置；docx、pptx 等类型仅存档，可按标题、关键词与摘要检索。</p>
+    </view>
+    <view class="hero-side">
+      <text class="small-label">检索式问答</text>
+      <strong class="version">只引用真实来源</strong>
+      <small>提问将检索你的资料并返回命中的原文片段与附件出处，未命中时如实告知。</small>
+      <button class="ghost rules-button" @click="tab = 'ask'">去提问</button>
+    </view>
+  </view>
+
+  <view class="tab-bar">
+    <button class="tab" :class="{ active: tab === 'library' }" @click="tab = 'library'">资料库</button>
+    <button class="tab" :class="{ active: tab === 'ask' }" @click="tab = 'ask'">智能问答</button>
+  </view>
+
+  <view v-if="tab === 'library'" class="card list-panel">
+    <view v-if="capabilities" class="cap-strip" :class="{ off: !capabilities.ocr.configured }">
+      <view class="cap-copy">
+        <strong>图片 OCR：{{ capabilities.ocr.configured ? '已启用' : '未配置' }}</strong>
+        <small>{{ capabilities.ocr.message }}<template v-if="capabilities.ocr.configured"> · 语言 {{ capabilities.ocr.language }}</template></small>
+      </view>
+      <button class="ghost cap-button" @click="openOcrGuide">{{ capabilities.ocr.configured ? '查看识别说明' : '查看配置引导' }}</button>
+    </view>
+    <view class="filter-row">
+      <input v-model="query" class="search-input" placeholder="搜索标题、正文、关键词、摘要…" @keyup.enter="applyFilters" />
+      <button class="primary" @click="applyFilters">搜索</button>
+      <select v-model="courseFilter" class="filter-select" @change="applyFilters">
+        <option :value="null">全部课程</option>
+        <option v-for="course in courses" :key="course.id" :value="course.id">{{ course.courseName }}</option>
+      </select>
+      <select v-model="typeFilter" class="filter-select" @change="applyFilters">
+        <option value="">全部类型</option>
+        <option value="FILE">文件</option>
+        <option value="NOTE">笔记</option>
+      </select>
+      <select v-model="statusFilter" class="filter-select" @change="applyFilters">
+        <option value="">全部状态</option>
+        <option value="INDEXED">已索引</option>
+        <option value="FAILED">提取失败</option>
+        <option value="ARCHIVED_ONLY">仅存档</option>
+      </select>
+      <button class="ghost" @click="clearFilters">重置</button>
+      <button class="ghost export-button" :disabled="exporting" @click="doExport">{{ exporting ? '导出中…' : '导出 Excel' }}</button>
+    </view>
+
+    <view v-if="!docs.length && !loading" class="empty">
+      <strong>还没有匹配的资料</strong>
+      <p>点击右上角「上传资料」或「写笔记」，把课件、实验要求和课堂笔记沉淀到这里。</p>
+    </view>
+
+    <view v-for="doc in docs" :key="doc.id" class="doc-card">
+      <view class="doc-head">
+        <view class="doc-badges">
+          <text class="badge type">{{ typeLabel(doc) }}</text>
+          <text class="badge" :class="doc.indexStatus.toLowerCase()">{{ statusLabel(doc) }}</text>
+        </view>
+        <view class="row-actions">
+          <button class="text-button" @click="openDetail(doc)">预览</button>
+          <button class="text-button" @click="download(doc)">下载</button>
+          <button class="text-button" @click="openEdit(doc)">编辑</button>
+          <button v-if="doc.indexStatus !== 'INDEXED' && doc.docType === 'FILE'" class="text-button" @click="reindexDoc(doc)">重建索引</button>
+          <button class="text-button delete" @click="removeDoc(doc)">删除</button>
+        </view>
+      </view>
+      <strong class="doc-title">{{ doc.title }}</strong>
+      <view class="doc-meta">
+        <text v-if="doc.courseName">{{ doc.courseName }}</text>
+        <text v-if="doc.semester">{{ doc.semester }}</text>
+        <text v-if="doc.projectName">{{ doc.projectName }}</text>
+        <text v-if="doc.originalName">{{ doc.originalName }}</text>
+      </view>
+      <p v-if="doc.summary" class="doc-summary">{{ doc.summary }}</p>
+      <p v-if="doc.snippet" class="doc-snippet">{{ doc.snippet }}</p>
+      <view v-if="doc.keywords?.length" class="chip-row">
+        <text v-for="keyword in doc.keywords" :key="keyword" class="chip">{{ keyword }}</text>
+      </view>
+    </view>
+
+    <view v-if="total > size" class="pager">
+      <button class="ghost" :disabled="page <= 1" @click="goPage(-1)">上一页</button>
+      <text>第 {{ page }} / {{ totalPages }} 页 · 共 {{ total }} 份</text>
+      <button class="ghost" :disabled="page >= totalPages" @click="goPage(1)">下一页</button>
+    </view>
+  </view>
+
+  <view v-else class="card ask-panel">
+    <view class="panel-head"><view><h3>检索式问答</h3><p>只检索你上传的资料并返回原文片段与来源附件，不做 AI 生成，未命中时如实提示。</p></view></view>
+    <view class="ask-input-row">
+      <textarea v-model="question" rows="2" placeholder="例如：实验二的提交要求是什么？" />
+      <button class="primary" :disabled="asking" @click="doAsk">{{ asking ? '检索中…' : '提问' }}</button>
+    </view>
+    <view v-if="askResult" class="ask-result">
+      <view class="ask-message" :class="{ miss: !askResult.answered }">{{ askResult.message }}</view>
+      <view v-for="(source, index) in askResult.sources" :key="source.documentId" class="doc-card source-card">
+        <view class="doc-head">
+          <view class="doc-badges"><text class="badge index">来源 {{ index + 1 }}</text></view>
+          <view class="row-actions">
+            <button v-if="source.attachmentId" class="text-button" @click="download({ attachmentId: source.attachmentId } as KnowledgeDocument)">下载原文</button>
+          </view>
+        </view>
+        <strong class="doc-title">{{ source.title }}</strong>
+        <p class="doc-snippet">{{ source.snippet }}</p>
+      </view>
+    </view>
+  </view>
+
+  <view v-if="addOpen" class="overlay" @click.self="addOpen = false">
+    <view class="modal card">
+      <view class="panel-head">
+        <view><h3>添加资料</h3><p>PDF / TXT / MD 自动提取正文；图片需本机 OCR；docx 等仅存档。元数据随时可改。</p></view>
+        <text class="close" @click="addOpen = false">×</text>
+      </view>
+      <view class="mode-row">
+        <button class="flag" :class="{ active: addMode === 'FILE' }" @click="addMode = 'FILE'">上传文件</button>
+        <button class="flag" :class="{ active: addMode === 'IMAGE' }" @click="addMode = 'IMAGE'">上传图片</button>
+        <button class="flag" :class="{ active: addMode === 'NOTE' }" @click="addMode = 'NOTE'">文本笔记</button>
+      </view>
+      <view v-if="addMode !== 'NOTE'" class="pick-row">
+        <button class="ghost" @click="chooseFile(addMode)">{{ chosenFile ? '重新选择' : addMode === 'IMAGE' ? '选择图片' : '选择文件' }}</button>
+        <text v-if="chosenFile" class="picked-name">{{ chosenFile.name }}</text>
+        <text v-else class="picked-name muted">支持 pdf / txt / md / docx / pptx / xlsx，图片需 OCR 配置</text>
+      </view>
+      <view v-if="addMode === 'IMAGE' && capabilities && !capabilities.ocr.configured" class="ocr-warning">
+        <view class="warning-copy">
+          <strong>图片识别尚未启用</strong>
+          <p>当前上传的图片只会存档，不会提取正文参与检索。按引导配置本机 OCR 后，可对这条资料点「重建索引」补全内容。</p>
+        </view>
+        <button class="ghost" @click="openOcrGuide">查看配置引导</button>
+      </view>
+      <view class="form-grid">
+        <label class="full">标题<input v-model="metaForm.title" placeholder="默认取文件名" /></label>
+        <label>关联课程
+          <select v-model="metaForm.courseId">
+            <option :value="null">不关联</option>
+            <option v-for="course in courses" :key="course.id" :value="course.id">{{ course.courseName }}</option>
+          </select>
+        </label>
+        <label>学期<input v-model="metaForm.semester" placeholder="如 2026-2027-1" /></label>
+        <label>项目 / 实验名<input v-model="metaForm.projectName" placeholder="如 实验二 OOAD 建模" /></label>
+        <label>关键词<input v-model="metaForm.keywords" placeholder="逗号分隔，最多10个" /></label>
+        <label class="full">摘要<textarea v-model="metaForm.summary" rows="2" placeholder="一句话说明这份资料是什么" /></label>
+        <label v-if="addMode === 'NOTE'" class="full">笔记内容<textarea v-model="metaForm.content" rows="8" placeholder="粘贴课堂笔记、实验记录等正文内容" /></label>
+      </view>
+      <view v-if="addError" class="error-line">{{ addError }}</view>
+      <view class="modal-actions"><button class="ghost" @click="addOpen = false">取消</button><button class="primary" :disabled="addSaving" @click="submitAdd">{{ addSaving ? '保存中…' : '保存到知识库' }}</button></view>
+    </view>
+  </view>
+
+  <view v-if="editOpen" class="overlay" @click.self="editOpen = false">
+    <view class="modal card">
+      <view class="panel-head">
+        <view><h3>编辑元数据</h3><p>正文与附件不变，仅调整分类与检索信息。</p></view>
+        <text class="close" @click="editOpen = false">×</text>
+      </view>
+      <view class="form-grid">
+        <label class="full">标题<input v-model="editForm.title" /></label>
+        <label>关联课程
+          <select v-model="editForm.courseId">
+            <option :value="null">不关联</option>
+            <option v-for="course in courses" :key="course.id" :value="course.id">{{ course.courseName }}</option>
+          </select>
+        </label>
+        <label>学期<input v-model="editForm.semester" /></label>
+        <label>项目 / 实验名<input v-model="editForm.projectName" /></label>
+        <label>关键词<input v-model="editForm.keywords" placeholder="逗号分隔，最多10个" /></label>
+        <label class="full">摘要<textarea v-model="editForm.summary" rows="3" /></label>
+      </view>
+      <view v-if="editError" class="error-line">{{ editError }}</view>
+      <view class="modal-actions"><button class="ghost" @click="editOpen = false">取消</button><button class="primary" :disabled="editSaving" @click="submitEdit">{{ editSaving ? '保存中…' : '保存修改' }}</button></view>
+    </view>
+  </view>
+
+  <view v-if="detailOpen" class="overlay" @click.self="detailOpen = false">
+    <view class="modal card">
+      <view class="panel-head">
+        <view><h3>{{ detailDoc?.title || '资料预览' }}</h3><p v-if="detailDoc">{{ detailDoc.statusMessage }}</p></view>
+        <text class="close" @click="detailOpen = false">×</text>
+      </view>
+      <view v-if="detailLoading" class="empty"><p>正在读取正文…</p></view>
+      <view v-else-if="detailDoc" class="detail-body">
+        <view class="doc-meta">
+          <text v-if="detailDoc.courseName">{{ detailDoc.courseName }}</text>
+          <text v-if="detailDoc.semester">{{ detailDoc.semester }}</text>
+          <text v-if="detailDoc.originalName">{{ detailDoc.originalName }}</text>
+        </view>
+        <p v-if="detailDoc.preview" class="preview-text">{{ detailDoc.preview }}</p>
+        <p v-else class="doc-snippet">该资料暂无可预览正文（仅存档或提取失败）。</p>
+        <view class="modal-actions">
+          <button class="ghost" @click="download(detailDoc)">下载附件</button>
+          <button class="primary" @click="detailOpen = false; openEdit(detailDoc)">编辑元数据</button>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view v-if="ocrGuideOpen" class="overlay" @click.self="ocrGuideOpen = false">
+    <view class="modal card">
+      <view class="panel-head">
+        <view>
+          <h3>图片 OCR 配置引导</h3>
+          <p v-if="capabilities">{{ capabilities.ocr.configured ? '本机 OCR 已启用，可直接上传图片提取正文。' : '按以下步骤在运行后端的电脑上配置本地 Tesseract OCR。' }}</p>
+        </view>
+        <text class="close" @click="ocrGuideOpen = false">×</text>
+      </view>
+
+      <view v-if="capabilities" class="guide-status" :class="{ on: capabilities.ocr.configured }">
+        <text class="status-dot"></text>
+        <text>{{ capabilities.ocr.configured ? '当前状态：已启用' : '当前状态：未配置' }}</text>
+        <text v-if="capabilities.ocr.configured" class="status-extra">语言 {{ capabilities.ocr.language }}</text>
+      </view>
+
+      <view v-if="capabilities && !capabilities.ocr.configured" class="guide-block">
+        <strong>配置步骤</strong>
+        <view v-for="(step, index) in capabilities.ocrSetupSteps" :key="index" class="guide-step">
+          <text class="step-no">{{ index + 1 }}</text>
+          <text class="step-text">{{ step }}</text>
+        </view>
+      </view>
+
+      <view v-if="capabilities" class="guide-grid">
+        <view class="guide-card">
+          <strong>自动提取正文</strong>
+          <text v-for="type in capabilities.supportedExtract" :key="type">{{ type }}</text>
+        </view>
+        <view class="guide-card">
+          <strong>需要 OCR</strong>
+          <text v-for="type in capabilities.ocrNeededTypes" :key="type">{{ type }}</text>
+        </view>
+        <view class="guide-card">
+          <strong>仅存档（按标题/关键词检索）</strong>
+          <text v-for="type in capabilities.archiveOnlyTypes" :key="type">{{ type }}</text>
+        </view>
+      </view>
+
+      <view class="guide-note">
+        说明：OCR 在本机执行，资料不会上传到第三方；配置完成后，对已标记「提取失败」的图片资料点「重建索引」即可补全正文。未配置时图片仍可正常上传存档。
+      </view>
+      <view class="modal-actions">
+        <button class="primary" @click="ocrGuideOpen = false">知道了</button>
+      </view>
+    </view>
+  </view>
+</AppShell>
+</template>
+
+<style scoped lang="scss">
+button{font-size:14px;font-weight:650;padding:10px 15px;border-radius:11px;cursor:pointer}button.primary{background:var(--primary);color:#fff}button.ghost{background:#eef4fd;color:var(--primary)}button:disabled{opacity:.55;cursor:not-allowed}.head-button{white-space:nowrap}
+.hero{padding:24px;display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:28px;align-items:center;border-top:3px solid var(--primary)}.score-line{display:flex;align-items:baseline;gap:7px;margin:6px 0 10px}.score-line strong{font-size:46px;line-height:1.05;color:var(--primary)}.score-line text{font-size:15px;color:#71819a}.hero-meta{display:flex;flex-wrap:wrap;gap:8px 18px;color:#536b8c;font-size:13px}.hero-main p{margin:10px 0 0;color:var(--muted);font-size:13px;line-height:1.7}.eyebrow{font-size:12px;color:var(--muted);letter-spacing:.04em}.hero-side{padding:17px;background:linear-gradient(145deg,#f1f6ff,#f9fbff);border-radius:16px;display:grid;gap:5px}.small-label{font-size:12px;color:var(--muted);letter-spacing:.04em}.hero-side .version{font-size:15px;color:var(--ink)}.hero-side small{font-size:12px;color:#8a99ad;line-height:1.6}.rules-button{margin-top:7px;padding:8px 12px;font-size:13px}
+.tab-bar{display:flex;gap:8px;margin:15px 0 0}.tab{background:#f3f5f8;color:#7c8a9e;font-size:14px}.tab.active{background:var(--primary);color:#fff}
+.list-panel,.ask-panel{margin-top:15px;padding:20px}.panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:15px}.panel-head h3{margin:0 0 5px;font-size:17px}.panel-head p{margin:0;color:var(--muted);font-size:13px;line-height:1.65}
+.cap-strip{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 14px;margin-bottom:14px;border-radius:12px;background:#eaf7f1;border-left:4px solid #35a97c}
+.cap-strip.off{background:#fff7e6;border-left-color:#e0a02c}
+.cap-copy{display:grid;gap:4px;min-width:0}.cap-copy strong{font-size:14px;color:var(--ink)}.cap-copy small{font-size:13px;color:#6a7a91;line-height:1.55}
+.cap-button{white-space:nowrap;padding:8px 12px;font-size:13px}
+.export-button{white-space:nowrap}
+.filter-row{display:flex;flex-wrap:wrap;gap:9px;align-items:center;margin-bottom:15px}.search-input{flex:1;min-width:200px;height:40px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;padding:0 12px;color:var(--ink);font-size:14px}.filter-select{height:40px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;color:var(--ink);font-size:13px;padding:0 8px;max-width:160px}
+.empty{padding:40px 16px;text-align:center;color:var(--muted)}.empty strong{display:block;color:var(--ink);margin-bottom:7px;font-size:16px}.empty p{font-size:14px;line-height:1.7;margin:0}
+.doc-card{padding:15px 4px;border-top:1px solid var(--line)}.doc-card:first-of-type{border-top:0}.doc-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.doc-badges{display:flex;gap:6px}.badge{padding:4px 9px;border-radius:999px;font-size:12px;background:#f0f5fb;color:#6b7f99}.badge.type{background:#eef4fd;color:var(--primary)}.badge.indexed{background:#e4f7ed;color:#26865f}.badge.failed{background:#fdecec;color:#b94141}.badge.archived_only{background:#f0f1f4;color:#7c8a9e}.badge.pending{background:#fff4dd;color:#a67616}
+.doc-title{display:block;margin-top:9px;font-size:15px;color:var(--ink);line-height:1.5}.doc-meta{display:flex;flex-wrap:wrap;gap:5px 14px;margin-top:6px;color:#8a99ad;font-size:12px}.doc-summary{margin:8px 0 0;color:#536b8c;font-size:14px;line-height:1.7}.doc-snippet{margin:8px 0 0;color:#536b8c;font-size:13px;line-height:1.75;background:#f7f9fc;border-radius:9px;padding:10px 12px}.chip-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}.chip{padding:4px 10px;background:#eef4fd;color:var(--primary);border-radius:999px;font-size:12px}
+.row-actions{display:flex;gap:4px;flex-shrink:0}.text-button{padding:6px 8px;background:transparent;color:var(--primary);font-size:13px}.text-button.delete{color:#c04949}
+.pager{display:flex;justify-content:center;align-items:center;gap:14px;margin-top:16px;color:#7c8ba0;font-size:13px}
+.ask-input-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}.ask-input-row textarea{border:1px solid var(--line);border-radius:10px;background:#fbfcfe;padding:10px 12px;color:var(--ink);font-size:14px;resize:vertical;font-family:inherit}
+.ask-result{margin-top:15px}.ask-message{padding:12px 14px;background:#eef4fd;color:var(--primary);border-radius:10px;font-size:14px;line-height:1.7}.ask-message.miss{background:#f7f9fc;color:#7c8ba0}.source-card{border-top:1px dashed #edf1f6}
+.mode-row{display:flex;gap:8px;margin-bottom:13px}.flag{background:#f3f5f8;color:#7c8a9e;font-size:13px}.flag.active{background:#eaf7f1;color:#278361}
+.pick-row{display:flex;align-items:center;gap:10px;margin-bottom:13px;flex-wrap:wrap}.picked-name{font-size:13px;color:var(--ink)}.picked-name.muted{color:#96a3b5}
+.ocr-warning{display:flex;justify-content:space-between;align-items:center;gap:14px;padding:12px 14px;margin-bottom:13px;background:#fff7e6;border-left:4px solid #e0a02c;border-radius:11px}
+.warning-copy{display:grid;gap:4px;min-width:0}.warning-copy strong{font-size:14px;color:#94630b}.warning-copy p{margin:0;font-size:13px;color:#8a7a5a;line-height:1.6}
+.ocr-warning button{white-space:nowrap;padding:8px 12px;font-size:13px;background:#fff;color:#94630b}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.form-grid label{display:grid;gap:6px;color:var(--muted);font-size:13px}.form-grid label.full{grid-column:1/-1}.form-grid input,.form-grid select,.form-grid textarea{border:1px solid var(--line);border-radius:10px;background:#fbfcfe;padding:0 11px;color:var(--ink);font-size:14px}.form-grid input,.form-grid select{height:40px}.form-grid textarea{padding:10px 11px;resize:vertical;font-family:inherit}
+.error-line{margin-top:12px;padding:9px 11px;background:#fdecec;color:#b94141;border-radius:9px;font-size:13px}
+.modal-actions{display:flex;justify-content:flex-end;gap:9px;margin-top:18px;padding-top:15px;border-top:1px solid var(--line)}
+.overlay{position:fixed;inset:0;background:rgba(15,31,58,.46);z-index:20;display:grid;place-items:center;padding:22px;backdrop-filter:blur(4px)}.modal{width:min(760px,100%);max-height:92vh;overflow:auto;padding:22px;position:relative}.close{position:absolute;top:16px;right:16px;width:36px;height:36px;display:grid;place-items:center;font-size:22px;line-height:1;color:#6b7b92;background:#f1f4f8;border-radius:10px;cursor:pointer}
+.detail-body{display:grid;gap:12px}.preview-text{margin:0;padding:13px;background:#f7f9fc;border-radius:10px;color:var(--ink);font-size:14px;line-height:1.85;white-space:pre-wrap;word-break:break-word}
+.guide-status{display:flex;align-items:center;gap:8px;padding:10px 13px;border-radius:10px;background:#fff7e6;color:#94630b;font-size:14px;margin-bottom:14px}
+.guide-status.on{background:#eaf7f1;color:#1f7a57}.status-dot{width:8px;height:8px;border-radius:50%;background:currentColor}.status-extra{margin-left:auto;opacity:.8;font-size:13px}
+.guide-block{margin-bottom:14px}.guide-block>strong{display:block;margin-bottom:9px;font-size:15px;color:var(--ink)}
+.guide-step{display:flex;gap:10px;padding:7px 0;border-top:1px dashed var(--line)}.step-no{width:22px;height:22px;flex-shrink:0;border-radius:50%;background:#eef4fd;color:var(--primary);display:grid;place-items:center;font-size:12px;font-weight:700}.step-text{font-size:13px;color:#52647d;line-height:1.7}
+.guide-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.guide-card{display:grid;gap:5px;padding:12px;border:1px solid var(--line);border-radius:12px;background:#fbfcfe}.guide-card strong{font-size:13px;color:var(--ink);margin-bottom:2px}.guide-card text{font-size:12px;color:var(--muted)}
+.guide-note{padding:11px 13px;background:#f7f9fc;border-radius:10px;color:#6a7a91;font-size:13px;line-height:1.7}
+@media(max-width:1050px){.hero{grid-template-columns:1fr}.guide-grid{grid-template-columns:1fr}}
+@media(max-width:800px){.hero{padding:18px;gap:16px}.score-line strong{font-size:38px}.list-panel,.ask-panel{padding:16px}.filter-row{gap:7px}.filter-select{max-width:none;flex:1}.ask-input-row{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.form-grid label.full{grid-column:auto}.modal{padding:18px}.overlay{padding:12px}.doc-head{flex-wrap:wrap}.cap-strip,.ocr-warning{flex-direction:column;align-items:flex-start}.cap-button,.ocr-warning button{width:100%}}
+</style>
