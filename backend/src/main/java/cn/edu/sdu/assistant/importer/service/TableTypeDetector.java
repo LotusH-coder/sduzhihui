@@ -21,6 +21,7 @@ public final class TableTypeDetector {
             }
             String text = header.toString();
             if (text.contains("大类") && (text.contains("活动名称") || text.contains("活动标准名称"))) return "ASSESSMENT";
+            if (text.contains("学号") && text.contains("姓名")) return "STUDENT_ROSTER";
             if (text.contains("学分") && (text.contains("成绩") || text.contains("绩点")) && (text.contains("课程名"))) return "GRADE";
         }
         return null;

@@ -3,6 +3,10 @@ package cn.edu.sdu.assistant.importer.service;
 import cn.edu.sdu.assistant.academic.dto.GradeRequest;
 import cn.edu.sdu.assistant.academic.entity.GradeRecord;
 import cn.edu.sdu.assistant.academic.service.AcademicService;
+import cn.edu.sdu.assistant.college.dto.StudentCollegeView;
+import cn.edu.sdu.assistant.college.entity.College;
+import cn.edu.sdu.assistant.college.mapper.CollegeMapper;
+import cn.edu.sdu.assistant.college.service.CollegeService;
 import cn.edu.sdu.assistant.common.exception.BusinessException;
 import cn.edu.sdu.assistant.common.security.UserContext;
 import cn.edu.sdu.assistant.course.entity.Course;
@@ -14,10 +18,13 @@ import cn.edu.sdu.assistant.file.service.LocalFileService;
 import cn.edu.sdu.assistant.importer.dto.CourseScheduleCandidate;
 import cn.edu.sdu.assistant.importer.dto.GradeCandidate;
 import cn.edu.sdu.assistant.importer.dto.ImportBatchView;
+import cn.edu.sdu.assistant.importer.dto.StudentRosterCandidate;
 import cn.edu.sdu.assistant.importer.entity.DataImportBatch;
 import cn.edu.sdu.assistant.importer.entity.DataImportCandidate;
 import cn.edu.sdu.assistant.importer.mapper.DataImportBatchMapper;
 import cn.edu.sdu.assistant.importer.mapper.DataImportCandidateMapper;
+import cn.edu.sdu.assistant.user.entity.User;
+import cn.edu.sdu.assistant.user.mapper.UserMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -51,6 +58,9 @@ public class ImportService {
     private final CourseMapper courses;
     private final CourseScheduleMapper schedules;
     private final AcademicService academic;
+    private final CollegeMapper colleges;
+    private final CollegeService collegeService;
+    private final UserMapper users;
 
     public Map<String, Object> capabilities() {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -58,7 +68,8 @@ public class ImportService {
         out.put("pdfText", true);
         out.put("imageUpload", true);
         out.put("ocr", ocr.capability());
-        out.put("candidateTypes", List.of("COURSE_SCHEDULE", "LAB_SCHEDULE", "GRADE", "TEXT"));
+        out.put("candidateTypes", List.of("COURSE_SCHEDULE", "LAB_SCHEDULE", "GRADE", "STUDENT_ROSTER", "TEXT"));
+        out.put("adminOnlyTypes", List.of("STUDENT_ROSTER"));
         out.put("unsupportedTypes", Map.of("ASSESSMENT", "综测活动记录表"));
         return out;
     }
@@ -108,6 +119,10 @@ public class ImportService {
         List<DataImportCandidate> out = new ArrayList<>();
         try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
             DataFormatter formatter = new DataFormatter(Locale.CHINA);
+            if ("STUDENT_ROSTER".equals(batch.getImportType())) {
+                UserContext.requireAdmin();
+                return parseRoster(workbook, batch, formatter);
+            }
             List<ScheduleTableParser.SheetResult> results = new ArrayList<>();
             for (Sheet sheet : workbook) {
                 ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
@@ -124,6 +139,19 @@ public class ImportService {
                     batch.setDetectedType("GRADE");
                     for (GradeTableParser.SheetResult result : gradeResults) {
                         for (GradeTableParser.ParsedRow row : result.rows()) out.add(insert(batch, row));
+                    }
+                    return out;
+                }
+                List<StudentRosterParser.SheetResult> rosterResults = new ArrayList<>();
+                for (Sheet sheet : workbook) {
+                    StudentRosterParser.SheetResult result = StudentRosterParser.detect(sheet, formatter);
+                    if (result != null) rosterResults.add(result);
+                }
+                if (!rosterResults.isEmpty()) {
+                    UserContext.requireAdmin();
+                    batch.setDetectedType("STUDENT_ROSTER");
+                    for (StudentRosterParser.SheetResult result : rosterResults) {
+                        for (StudentRosterParser.ParsedRow row : result.rows()) out.add(insertRoster(batch, row));
                     }
                     return out;
                 }
@@ -175,6 +203,85 @@ public class ImportService {
         parsed.put("sourceType", "IMAGE_OCR");
         parsed.put("ocrConfigured", true);
         return List.of(insert(batch, 1, "IMAGE", "TEXT", raw, parsed, text.isBlank() ? "NEEDS_REVIEW" : "PENDING"));
+    }
+
+    /** 学生名单解析：仅管理员可用，只解析不写库；学院未知的行标记为需补充 */
+    private List<DataImportCandidate> parseRoster(Workbook workbook, DataImportBatch batch,
+                                                  DataFormatter formatter) throws Exception {
+        List<StudentRosterParser.ParsedRow> rows = new ArrayList<>();
+        for (Sheet sheet : workbook) {
+            StudentRosterParser.SheetResult result = StudentRosterParser.detect(sheet, formatter);
+            if (result != null) rows.addAll(result.rows());
+        }
+        if (rows.isEmpty()) {
+            throw new BusinessException("未识别到学生名单结构：表头需包含“学号”和“姓名”，可选“学院”列");
+        }
+        batch.setDetectedType("STUDENT_ROSTER");
+        List<DataImportCandidate> out = new ArrayList<>();
+        for (StudentRosterParser.ParsedRow row : rows) out.add(insertRoster(batch, row));
+        return out;
+    }
+
+    private DataImportCandidate insertRoster(DataImportBatch batch, StudentRosterParser.ParsedRow row) throws Exception {
+        StudentRosterCandidate data = row.candidate();
+        College college = data.collegeName() == null ? null : resolveCollege(data.collegeName());
+        String status;
+        if (data.studentNo() == null || data.displayName() == null) {
+            status = "INVALID";
+        } else if (findStudent(data.studentNo()) == null) {
+            status = "STUDENT_NOT_FOUND";
+        } else if (college == null) {
+            status = "NEEDS_COLLEGE";
+        } else {
+            status = "PENDING";
+        }
+        StudentRosterCandidate saved = new StudentRosterCandidate(data.studentNo(), data.displayName(),
+                data.collegeName(), college == null ? null : college.getId());
+        return insert(batch, row.rowNo(), row.sheetName(), row.candidateType(), row.raw(), saved, status);
+    }
+
+    /** 按学院名称或编码精确匹配，不自动创建学院 */
+    private College resolveCollege(String name) {
+        String value = name == null ? "" : name.trim();
+        if (value.isEmpty()) return null;
+        return colleges.selectList(Wrappers.<College>lambdaQuery().eq(College::getEnabled, true)).stream()
+                .filter(college -> value.equalsIgnoreCase(college.getCollegeName())
+                        || value.equalsIgnoreCase(college.getCollegeCode()))
+                .findFirst().orElse(null);
+    }
+
+    private User findStudent(String studentNo) {
+        return users.selectOne(Wrappers.<User>lambdaQuery()
+                .eq(User::getStudentNo, studentNo)
+                .eq(User::getRole, "STUDENT")
+                .last("LIMIT 1"));
+    }
+
+    /** 确认学生名单中的学院：写入学生账号，未知学院必须先选择学院 */
+    @Transactional
+    public StudentCollegeView confirmStudentCollege(Long candidateId, Long collegeId) throws Exception {
+        UserContext.requireAdmin();
+        DataImportCandidate candidate = candidates.selectById(candidateId);
+        if (candidate == null || !UserContext.requireUserId().equals(candidate.getUserId())) {
+            throw new BusinessException("导入记录不存在");
+        }
+        if (!"STUDENT_ROSTER".equals(candidate.getCandidateType())) {
+            throw new BusinessException("该记录不是学生名单记录");
+        }
+        if ("CONFIRMED".equals(candidate.getStatus())) throw new BusinessException("该记录已经确认");
+        StudentRosterCandidate data = json.readValue(candidate.getParsedJson(), StudentRosterCandidate.class);
+        if (data.studentNo() == null) throw new BusinessException("该行缺少学号，无法确认");
+        User student = findStudent(data.studentNo());
+        if (student == null) throw new BusinessException("学生账号不存在，请先创建账号或核对学号");
+        Long target = collegeId == null ? data.collegeId() : collegeId;
+        if (target == null) throw new BusinessException("请选择学院后再确认");
+        StudentCollegeView view = collegeService.setStudentCollege(student.getId(), target);
+        StudentRosterCandidate saved = new StudentRosterCandidate(data.studentNo(), data.displayName(),
+                data.collegeName(), target);
+        candidate.setParsedJson(json.writeValueAsString(saved));
+        candidate.setStatus("CONFIRMED");
+        candidates.updateById(candidate);
+        return view;
     }
 
     private DataImportCandidate insert(DataImportBatch batch, ScheduleTableParser.ParsedRow row) throws Exception {
