@@ -218,6 +218,10 @@ async function openNotification(item: AppNotification) {
     if (found) openDetail(found)
     else { try { const detail = await informationApi.detail(item.businessId, true); selected.value = detail; fillForm(detail) } catch (e) { toast(e) } }
   }
+  // 待办/日程提醒：跳转到日程页查看提醒与安排
+  if ((item.businessType === 'TODO' || item.businessType === 'CALENDAR') && item.businessId) {
+    uni.redirectTo({ url: '/pages/calendar/index' })
+  }
 }
 
 onMounted(() => { refreshAll() })

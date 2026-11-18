@@ -37,6 +37,7 @@ public class TaskController {
     @PutMapping("/{id}")
     public ApiResponse<TodoTask> update(@PathVariable Long id, @RequestBody TodoTask task) {
         TodoTask existing = requireOwned(id);
+        boolean remindChanged = task.getRemindAt() != null && !task.getRemindAt().equals(existing.getRemindAt());
         if (task.getTitle() != null) existing.setTitle(task.getTitle());
         if (task.getDescription() != null) existing.setDescription(task.getDescription());
         if (task.getPriority() != null) existing.setPriority(task.getPriority());
@@ -44,6 +45,12 @@ public class TaskController {
         if (task.getDueAt() != null) existing.setDueAt(task.getDueAt());
         if (task.getRemindAt() != null) existing.setRemindAt(task.getRemindAt());
         mapper.updateById(existing);
+        // 提醒时间变化后重置推送标记，使新提醒可以再次触发
+        if (remindChanged) {
+            mapper.update(null, Wrappers.<TodoTask>lambdaUpdate()
+                    .eq(TodoTask::getId, id)
+                    .set(TodoTask::getReminderSentAt, null));
+        }
         return ApiResponse.ok(existing);
     }
 

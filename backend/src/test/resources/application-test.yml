@@ -2,8 +2,10 @@ spring:
   main:
     banner-mode: off
 app:
-  # 集成测试不触发定时抓取与真实 AI 调用
+  # 集成测试不触发定时抓取、提醒推送与真实 AI 调用
   information:
     fetch-cron: "0 0 0 1 1 *"
+  reminder:
+    push-enabled: false
   ai:
     api-key: ""

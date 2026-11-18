@@ -66,6 +66,9 @@ public class CalendarController {
     @PutMapping("/{id}")
     public ApiResponse<CalendarEvent> update(@PathVariable Long id, @RequestBody CalendarEvent event) {
         CalendarEvent existing = requireOwned(id);
+        boolean remindChanged = (event.getRemindMinutes() != null
+                && !event.getRemindMinutes().equals(existing.getRemindMinutes()))
+                || (event.getStartAt() != null && !event.getStartAt().equals(existing.getStartAt()));
         if (event.getTitle() != null) existing.setTitle(event.getTitle());
         if (event.getEventType() != null) existing.setEventType(event.getEventType());
         if (event.getStartAt() != null) existing.setStartAt(event.getStartAt());
@@ -74,6 +77,12 @@ public class CalendarController {
         if (event.getConfirmed() != null) existing.setConfirmed(event.getConfirmed());
         if (event.getRemindMinutes() != null) existing.setRemindMinutes(event.getRemindMinutes());
         mapper.updateById(existing);
+        // 开始时间或提醒分钟数变化后重置推送标记，使新提醒可以再次触发
+        if (remindChanged) {
+            mapper.update(null, Wrappers.<CalendarEvent>lambdaUpdate()
+                    .eq(CalendarEvent::getId, id)
+                    .set(CalendarEvent::getReminderSentAt, null));
+        }
         return ApiResponse.ok(existing);
     }
 
