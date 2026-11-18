@@ -8,8 +8,11 @@ export const authApi = {
 }
 export const semesterApi = { current: () => request<Semester>({ url: '/semesters/current', method: 'GET' }), list: () => request<Semester[]>({ url: '/semesters', method: 'GET' }) }
 export const taskApi = { list: () => request<TodoItem[]>({ url: '/tasks', method: 'GET' }) }
+export interface AiStatus { configured:boolean; provider:string; model:string; message:string }
+export interface AiTestResult { ok:boolean; provider:string; model:string; latencyMs:number; reply?:string; message:string; checkedAt:string }
 export const aiApi = {
-  status:()=>request<{configured:boolean;message:string}>({url:'/ai/status',method:'GET'}),
+  status:()=>request<AiStatus>({url:'/ai/status',method:'GET'}),
+  test:()=>request<AiTestResult>({url:'/ai/test',method:'POST'}),
   tools:()=>request<AiTool[]>({url:'/ai/tools',method:'GET'}),
   invoke:(code:string,keyword?:string)=>request<AiQueryResult>({url:`/ai/tools/${code}/invoke`,method:'POST',data:{keyword:keyword||''}}),
 }

@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
 import { aiApi } from '../../api'
+import type { AiStatus, AiTestResult } from '../../api'
 import type { AiQueryResult, AiTool } from '../../types/api'
 
 const tools = ref<AiTool[]>([])
@@ -10,7 +11,9 @@ const keyword = ref('')
 const loading = ref(false)
 const result = ref<AiQueryResult | null>(null)
 const error = ref('')
-const aiConfigured = ref<boolean | null>(null)
+const aiStatus = ref<AiStatus | null>(null)
+const testing = ref(false)
+const testResult = ref<AiTestResult | null>(null)
 
 function toast(value: unknown) { uni.showToast({ title: value instanceof Error ? value.message : String(value), icon: 'none' }) }
 
@@ -19,7 +22,15 @@ async function loadTools() {
   try { tools.value = await aiApi.tools() } catch (error) { toast(error) }
 }
 async function loadStatus() {
-  try { aiConfigured.value = (await aiApi.status()).configured } catch { aiConfigured.value = null }
+  try { aiStatus.value = await aiApi.status() } catch { aiStatus.value = null }
+}
+/** 发起一次最小对话，验证 DeepSeek 密钥与模型是否可用 */
+async function testConnection() {
+  testing.value = true
+  testResult.value = null
+  try { testResult.value = await aiApi.test() }
+  catch (e) { toast(e) }
+  finally { testing.value = false }
 }
 async function run(tool: AiTool) {
   activeCode.value = tool.code
@@ -41,8 +52,24 @@ onMounted(() => { loadTools(); loadStatus() })
 <template>
   <AppShell active="assistant" title="AI 个人助手" subtitle="通过受控工具读取各模块数据，重要操作始终由你确认。">
     <view class="ai-banner card">
-      <text class="eyebrow">能力状态</text>
-      <p>{{ aiConfigured === null ? '正在读取 AI 能力状态…' : aiConfigured ? '模型服务已配置；助手当前提供的是只读查询工具，所有回答均来自真实数据。' : '模型服务尚未配置。下方工具为只读查询，直接返回你本人的真实数据与来源，不做模型生成。' }}</p>
+      <view class="banner-head">
+        <view>
+          <text class="eyebrow">模型服务</text>
+          <p v-if="aiStatus" class="banner-line">
+            <text class="chip provider">{{ aiStatus.provider }}</text>
+            <text class="chip model">{{ aiStatus.model }}</text>
+            <text class="chip" :class="aiStatus.configured ? 'ok' : 'off'">{{ aiStatus.configured ? '已配置' : '未配置' }}</text>
+          </p>
+          <p v-else class="banner-line">正在读取 AI 能力状态…</p>
+        </view>
+        <button class="ghost test-button" :disabled="testing" @click="testConnection">{{ testing ? '测试中…' : '测试连接' }}</button>
+      </view>
+      <p class="banner-desc">{{ aiStatus ? aiStatus.message : '' }}</p>
+      <p v-if="testResult" class="test-result" :class="{ fail: !testResult.ok }">
+        {{ testResult.ok ? '调用成功' : '调用失败' }} · 耗时 {{ testResult.latencyMs }} ms · {{ testResult.message }}
+        <text v-if="testResult.reply">（模型回复：{{ testResult.reply }}）</text>
+      </p>
+      <p class="banner-desc muted">下方工具为只读查询，直接返回你本人的真实数据与来源，不做模型生成。</p>
     </view>
 
     <view class="tool-grid">
@@ -78,6 +105,17 @@ onMounted(() => { loadTools(); loadStatus() })
 <style scoped>
 .ai-banner{margin-bottom:14px}
 .ai-banner p{margin:6px 0 0;color:var(--muted);font-size:13px;line-height:1.7}
+.banner-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.banner-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.banner-desc{margin-top:8px}
+.banner-desc.muted{color:#8a99ad;font-size:12px}
+.chip{display:inline-block;padding:2px 8px;border-radius:999px;background:#eef4fd;color:var(--primary);font-size:11px;font-weight:600}
+.chip.model{background:#f1f5f9;color:#4a5c74;font-family:'Courier New',monospace}
+.chip.ok{background:#eaf7ef;color:#2e7d4f}
+.chip.off{background:#f3f5f8;color:#8a99ad}
+.test-button{white-space:nowrap;flex-shrink:0;padding:7px 12px;font-size:12px}
+.test-result{padding:8px 10px;border-radius:9px;background:#eaf7ef;color:#2e7d4f;font-size:12px}
+.test-result.fail{background:#fdf0f0;color:#b34444}
 .tool-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}
 @media (max-width:600px){.tool-grid{grid-template-columns:1fr}}
 .tool-card{cursor:pointer;display:grid;gap:6px;padding:14px;border:1px solid var(--line)}

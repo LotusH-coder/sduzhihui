@@ -37,9 +37,11 @@ app:
   storage:
     local-path: ${FILE_STORAGE_PATH:./uploads}
   ai:
-    base-url: ${AI_BASE_URL:}
+    # 默认对接 DeepSeek（OpenAI 兼容协议）；只需在 .env 填入 AI_API_KEY 即可启用
+    base-url: ${AI_BASE_URL:https://api.deepseek.com}
     api-key: ${AI_API_KEY:}
-    model: ${AI_MODEL:gpt-4o-mini}
+    model: ${AI_MODEL:deepseek-chat}
+    timeout-seconds: ${AI_TIMEOUT_SECONDS:30}
   information:
     fetch-enabled: ${INFO_FETCH_ENABLED:true}
     fetch-cron: ${INFO_FETCH_CRON:0 0 8,20 * * *}
