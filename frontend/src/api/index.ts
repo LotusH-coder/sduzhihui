@@ -20,6 +20,12 @@ export const aiApi = {
   invoke:(code:string,keyword?:string)=>request<AiQueryResult>({url:`/ai/tools/${code}/invoke`,method:'POST',data:{keyword:keyword||''}}),
 }
 
+export interface ReminderTodo { id:number; title:string; remindAt?:string; dueAt?:string; status?:string; priority?:string; sourceType?:string; sourceId?:number }
+export interface UpcomingReminders { todos:ReminderTodo[]; events:CalendarEvent[]; generatedAt:string }
+export const reminderApi = {
+  upcoming:()=>request<UpcomingReminders>({url:'/reminders/upcoming',method:'GET'}),
+}
+
 export const calendarApi = {
   list:(params:{from?:string;to?:string;eventType?:string})=>{
     const qs=Object.entries(params).filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`${k}=${encodeURIComponent(String(v))}`).join('&')

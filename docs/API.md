@@ -13,9 +13,11 @@
 | POST | `/auth/logout` | 退出登录：撤销刷新令牌，使其立即失效 | 已实现 |
 | POST | `/files/upload` | 统一文件上传，字段 `file`；同用户上传相同内容（SHA-256 哈希一致）时直接复用已有附件记录，不重复落盘 | 已实现 |
 | GET | `/files/{id}/preview` | 在线预览附件：以 `inline` 方式返回文件流（含正确 Content-Type），浏览器可直接展示图片/PDF/文本；鉴权同下载 | 已实现 |
-| GET/POST | `/tasks` | 查询/创建待办 | 已实现基础版 |
+| GET/POST | `/tasks` | 查询/创建待办 | 已实现 |
+| PUT | `/tasks/{id}` | 编辑本人待办（标题、说明、优先级、状态、截止与提醒时间） | 已实现 |
+| GET | `/reminders/upcoming` | 未来 24 小时内设置过提醒的待办与日程（只读，不做系统推送） | 已实现 |
 | GET | `/calendar/events/upcoming` | 未来日程 | 已实现基础版 |
-| POST | `/calendar/events` | 创建日程 | 已实现基础版 |
+| POST | `/calendar/events` | 创建日程（支持 `remindMinutes` 提前提醒分钟数） | 已实现 |
 | GET | `/ai/status` | AI 配置状态（免登录）：返回 `configured/provider/model`，不泄漏密钥；默认对接 DeepSeek | 已实现 |
 | POST | `/ai/test` | 连通性测试（需登录）：发起一次最小对话，返回是否成功、耗时与模型回复摘要 | 已实现 |
 | POST | `/ai/chat` | 智能问答（需登录）：先检索本人知识库与相关业务数据，再让模型**仅依据检索片段**作答并附来源；无片段时不调用模型、不编造 | 已实现 |

@@ -16,10 +16,10 @@ export interface TimelineItem { key:string; itemType:string; title:string; subti
 export interface CalendarEvent {
   id:number; userId?:number; title:string; eventType?:string
   startAt:string; endAt?:string; location?:string
-  sourceType?:string; sourceId?:number; confirmed?:number; createdAt?:string
+  sourceType?:string; sourceId?:number; confirmed?:number; remindMinutes?:number; createdAt?:string
 }
 export interface CalendarEventPayload {
-  title:string; eventType?:string; startAt:string; endAt?:string; location?:string; confirmed?:number
+  title:string; eventType?:string; startAt:string; endAt?:string; location?:string; confirmed?:number; remindMinutes?:number
 }
 export interface Semester { id:number; academicYear:string; term:number; name:string; startDate:string; totalWeeks:number; currentFlag:number }
 export interface PageView<T> { records:T[]; total:number; page:number; size:number }

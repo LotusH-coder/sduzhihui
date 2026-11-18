@@ -72,6 +72,7 @@ public class CalendarController {
         if (event.getEndAt() != null) existing.setEndAt(event.getEndAt());
         if (event.getLocation() != null) existing.setLocation(event.getLocation());
         if (event.getConfirmed() != null) existing.setConfirmed(event.getConfirmed());
+        if (event.getRemindMinutes() != null) existing.setRemindMinutes(event.getRemindMinutes());
         mapper.updateById(existing);
         return ApiResponse.ok(existing);
     }

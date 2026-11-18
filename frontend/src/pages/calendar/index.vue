@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
-import { calendarApi, semesterApi, timelineApi } from '../../api'
+import { calendarApi, reminderApi, semesterApi, timelineApi } from '../../api'
+import type { UpcomingReminders } from '../../api'
 import type { CalendarEvent, Semester, TimelineItem } from '../../types/api'
 
 const semester = ref<Semester | null>(null)
@@ -96,10 +97,27 @@ const filteredEvents = computed(() => {
 })
 
 const form = reactive({
-  title: '', eventType: 'PERSONAL', startAt: '', endAt: '', location: '', confirmed: true,
+  title: '', eventType: 'PERSONAL', startAt: '', endAt: '', location: '', confirmed: true, remindMinutes: 0,
 })
+const REMIND_OPTIONS = [
+  { value: 0, label: '不提醒' },
+  { value: 10, label: '提前10分钟' },
+  { value: 30, label: '提前30分钟' },
+  { value: 60, label: '提前1小时' },
+]
 
 function toast(value: unknown) { uni.showToast({ title: value instanceof Error ? value.message : String(value), icon: 'none' }) }
+
+/** 未来 24 小时内设置过提醒的待办与日程 */
+const reminders = ref<UpcomingReminders>({ todos: [], events: [], generatedAt: '' })
+async function loadReminders() {
+  try { reminders.value = await reminderApi.upcoming() } catch { /* 提醒加载失败不阻塞页面 */ }
+}
+function clock(value?: string) {
+  if (!value) return ''
+  const date = new Date(value.replace(' ', 'T'))
+  return Number.isNaN(date.getTime()) ? value : `${date.getMonth() + 1}月${date.getDate()}日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+}
 
 async function loadWeek() {
   loading.value = true; error.value = ''
@@ -138,6 +156,7 @@ function openEdit(item: CalendarEvent) {
     endAt: toInput(item.endAt),
     location: item.location || '',
     confirmed: (item.confirmed ?? 1) === 1,
+    remindMinutes: item.remindMinutes ?? 0,
   })
   showEdit.value = true
 }
@@ -162,6 +181,7 @@ async function submitAdd() {
       endAt: end,
       location: form.location.trim() || undefined,
       confirmed: form.confirmed ? 1 : 0,
+      remindMinutes: form.remindMinutes || undefined,
     })
     showAdd.value = false
     await loadEvents()
@@ -179,6 +199,7 @@ async function submitEdit() {
       endAt: form.endAt ? fromInput(form.endAt) ?? undefined : undefined,
       location: form.location.trim() || undefined,
       confirmed: form.confirmed ? 1 : 0,
+      remindMinutes: form.remindMinutes || 0,
     })
     showEdit.value = false
     await Promise.all([loadEvents(), loadWeek()])
@@ -204,6 +225,7 @@ function formatRange(startAt: string, endAt?: string) {
 }
 
 async function bootstrap() {
+  await loadReminders()
   try {
     semester.value = await semesterApi.current()
     const start = new Date(`${semester.value.startDate}T00:00:00`)
@@ -228,6 +250,16 @@ onMounted(bootstrap)
       <button class="add" @click="openAdd">＋ 添加日程</button>
     </view>
   </template>
+
+  <view v-if="reminders.todos.length || reminders.events.length" class="reminder-bar card">
+    <view class="reminder-head"><strong>24 小时内提醒</strong><text>{{ reminders.todos.length + reminders.events.length }} 项</text></view>
+    <view v-for="item in reminders.todos.slice(0, 3)" :key="`todo-${item.id}`" class="reminder-item">
+      <text class="tag">待办</text><text class="title">{{ item.title }}</text><text class="time">{{ clock(item.remindAt) }}</text>
+    </view>
+    <view v-for="item in reminders.events.slice(0, 3)" :key="`event-${item.id}`" class="reminder-item">
+      <text class="tag event">日程</text><text class="title">{{ item.title }}</text><text class="time">{{ clock(item.startAt) }}</text>
+    </view>
+  </view>
 
   <view class="calendar-toolbar card">
     <view class="week-switch">
@@ -335,6 +367,7 @@ onMounted(bootstrap)
       </view>
       <label>地点<input v-model="form.location" placeholder="可选" /></label>
       <label class="confirm"><switch :checked="form.confirmed" @change="(e: any) => form.confirmed = Boolean(e.detail.value)" /> 时间已确认无误</label>
+      <label>提前提醒<view class="remind-options"><text v-for="opt in REMIND_OPTIONS" :key="opt.value" :class="{ active: form.remindMinutes === opt.value }" @click="form.remindMinutes = opt.value">{{ opt.label }}</text></view></label>
       <button class="submit" @click="submitAdd">保存日程</button>
     </view>
   </view>
@@ -352,6 +385,7 @@ onMounted(bootstrap)
       </view>
       <label>地点<input v-model="form.location" /></label>
       <label class="confirm"><switch :checked="form.confirmed" @change="(e: any) => form.confirmed = Boolean(e.detail.value)" /> 时间已确认</label>
+      <label>提前提醒<view class="remind-options"><text v-for="opt in REMIND_OPTIONS" :key="opt.value" :class="{ active: form.remindMinutes === opt.value }" @click="form.remindMinutes = opt.value">{{ opt.label }}</text></view></label>
       <button class="submit" @click="submitEdit">保存修改</button>
     </view>
   </view>
@@ -364,6 +398,18 @@ onMounted(bootstrap)
 .import{background:#fff;border:1px solid var(--line);color:#36506f}
 .ghost{background:#fff;border:1px solid var(--line);color:#36506f}
 .add{background:var(--primary);color:#fff;border:0}
+.remind-options{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.remind-options text{padding:6px 11px;border-radius:9px;background:#f0f3f7;color:#6f7f94;font-size:12px;cursor:pointer}
+.remind-options text.active{background:var(--primary);color:#fff}
+.reminder-bar{display:grid;gap:7px;padding:13px 16px;margin-bottom:14px;background:#fff8e5;border:1px solid #f3e3bc}
+.reminder-head{display:flex;justify-content:space-between;align-items:center}
+.reminder-head strong{font-size:13px;color:#7a5c12}
+.reminder-head text{font-size:11px;color:#9a7c3c}
+.reminder-item{display:flex;align-items:center;gap:8px;font-size:12px;color:#6b5520}
+.reminder-item .tag{padding:2px 7px;border-radius:99px;background:#f5e6c4;font-size:10px;white-space:nowrap}
+.reminder-item .tag.event{background:#e3edf9;color:#3a63a3}
+.reminder-item .title{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reminder-item .time{font-size:11px;color:#9a7c3c;white-space:nowrap}
 .calendar-toolbar{display:flex;align-items:center;gap:24px;padding:14px 18px;margin-bottom:14px}
 .week-switch{display:flex;align-items:center;gap:12px}
 .week-switch .semester{font-size:12px;color:var(--muted)}
