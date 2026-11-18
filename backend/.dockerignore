@@ -1,0 +1,7 @@
+target/
+uploads/
+logs/
+.env
+.git/
+.gitignore
+*.log

@@ -4,21 +4,66 @@ services:
     container_name: sdu-assistant-mysql
     restart: unless-stopped
     environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_dev_2026}
       MYSQL_DATABASE: sdu_assistant
-      MYSQL_USER: sdu
-      MYSQL_PASSWORD: sdu_dev_2026
-      MYSQL_ROOT_PASSWORD: root_dev_2026
+      MYSQL_USER: ${DB_USERNAME:-sdu}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-sdu_dev_2026}
       TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
     ports:
-      - "3306:3306"
+      - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - sdu_mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot_dev_2026"]
-      interval: 5s
-      timeout: 3s
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  backend:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      DB_URL: "jdbc:mysql://mysql:3306/sdu_assistant?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false"
+      DB_USERNAME: ${DB_USERNAME:-sdu}
+      DB_PASSWORD: ${DB_PASSWORD:-sdu_dev_2026}
+      FILE_STORAGE_PATH: /app/uploads
+      JWT_SECRET: ${JWT_SECRET:-please-change-this-development-secret-before-production}
+      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-deepseek-chat}
+      INFO_FETCH_ENABLED: ${INFO_FETCH_ENABLED:-true}
+      APP_BOOTSTRAP_DEMO_USER: ${APP_BOOTSTRAP_DEMO_USER:-true}
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8080'"]
+      interval: 15s
+      timeout: 5s
       retries: 20
+      start_period: 60s
+
+  frontend:
+    build:
+      context: ./frontend
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8088}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   sdu_mysql_data:
-
+  uploads:
