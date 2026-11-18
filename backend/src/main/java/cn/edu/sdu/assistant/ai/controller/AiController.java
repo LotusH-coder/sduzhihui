@@ -1,6 +1,8 @@
 package cn.edu.sdu.assistant.ai.controller;
 
+import cn.edu.sdu.assistant.ai.dto.AiChatResult;
 import cn.edu.sdu.assistant.ai.service.AiChatClient;
+import cn.edu.sdu.assistant.ai.service.AiChatService;
 import cn.edu.sdu.assistant.ai.service.AiQueryService;
 import cn.edu.sdu.assistant.common.model.ApiResponse;
 import lombok.RequiredArgsConstructor;
@@ -18,6 +20,7 @@ public class AiController {
 
     private final AiQueryService queryService;
     private final AiChatClient ai;
+    private final AiChatService chatService;
 
     /** AI 配置状态（免登录）：只返回是否可用、服务商与模型名，不含密钥 */
     @GetMapping("/status")
@@ -49,6 +52,12 @@ public class AiController {
                 : (ai.configured() ? "调用失败，请检查密钥、余额与网络" : "尚未配置 AI_API_KEY"));
         out.put("checkedAt", LocalDateTime.now());
         return ApiResponse.ok(out);
+    }
+
+    /** 智能问答（需登录）：先检索本人知识库与相关业务数据，再让模型仅依据片段回答；始终返回来源 */
+    @PostMapping("/chat")
+    public ApiResponse<AiChatResult> chat(@RequestBody(required = false) AiChatRequest request) {
+        return ApiResponse.ok(chatService.chat(request == null ? null : request.question()));
     }
 
     /** 只读查询工具清单（需登录） */

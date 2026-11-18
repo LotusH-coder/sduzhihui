@@ -10,9 +10,12 @@ export const semesterApi = { current: () => request<Semester>({ url: '/semesters
 export const taskApi = { list: () => request<TodoItem[]>({ url: '/tasks', method: 'GET' }) }
 export interface AiStatus { configured:boolean; provider:string; model:string; message:string }
 export interface AiTestResult { ok:boolean; provider:string; model:string; latencyMs:number; reply?:string; message:string; checkedAt:string }
+export interface AiChatSource { type:string; id?:number; title:string; snippet?:string; attachmentId?:number; originalName?:string }
+export interface AiChatResult { question:string; answered:boolean; generated:boolean; answer?:string; message:string; sources:AiChatSource[]; provider:string; model:string }
 export const aiApi = {
   status:()=>request<AiStatus>({url:'/ai/status',method:'GET'}),
   test:()=>request<AiTestResult>({url:'/ai/test',method:'POST'}),
+  chat:(question:string)=>request<AiChatResult>({url:'/ai/chat',method:'POST',data:{question}}),
   tools:()=>request<AiTool[]>({url:'/ai/tools',method:'GET'}),
   invoke:(code:string,keyword?:string)=>request<AiQueryResult>({url:`/ai/tools/${code}/invoke`,method:'POST',data:{keyword:keyword||''}}),
 }

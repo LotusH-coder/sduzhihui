@@ -18,6 +18,7 @@
 | POST | `/calendar/events` | 创建日程 | 已实现基础版 |
 | GET | `/ai/status` | AI 配置状态（免登录）：返回 `configured/provider/model`，不泄漏密钥；默认对接 DeepSeek | 已实现 |
 | POST | `/ai/test` | 连通性测试（需登录）：发起一次最小对话，返回是否成功、耗时与模型回复摘要 | 已实现 |
+| POST | `/ai/chat` | 智能问答（需登录）：先检索本人知识库与相关业务数据，再让模型**仅依据检索片段**作答并附来源；无片段时不调用模型、不编造 | 已实现 |
 | GET | `/ai/tools` | 只读查询工具清单（待办/日程/信息/学业/知识库），需登录 | 已实现 |
 | POST | `/ai/tools/{code}/invoke` | 执行只读查询：返回本人数据实时检索结果（统一行结构 `primary/secondary/tertiary`）并标注数据来源；不做模型生成、不编造内容 | 已实现 |
 | GET/POST | `/courses` | 查询/创建当前用户课程 | 已实现 |

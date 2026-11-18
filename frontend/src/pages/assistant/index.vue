@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
-import { aiApi } from '../../api'
-import type { AiStatus, AiTestResult } from '../../api'
+import { aiApi, downloadKnowledge } from '../../api'
+import type { AiChatResult, AiStatus, AiTestResult } from '../../api'
 import type { AiQueryResult, AiTool } from '../../types/api'
 
 const tools = ref<AiTool[]>([])
@@ -14,6 +14,27 @@ const error = ref('')
 const aiStatus = ref<AiStatus | null>(null)
 const testing = ref(false)
 const testResult = ref<AiTestResult | null>(null)
+
+// ---------- 智能问答 ----------
+const SOURCE_LABEL: Record<string, string> = {
+  KNOWLEDGE: '知识库', TODO: '待办', SCHEDULE: '日程', INFORMATION: '信息', ACADEMIC: '学业',
+}
+const question = ref('')
+const asking = ref(false)
+const chatResult = ref<AiChatResult | null>(null)
+const chatError = ref('')
+
+/** 智能问答：后端先检索本人资料，再让模型仅依据片段回答，始终附带来源 */
+async function ask() {
+  const value = question.value.trim()
+  if (!value) { chatError.value = '请输入问题'; return }
+  asking.value = true
+  chatError.value = ''
+  chatResult.value = null
+  try { chatResult.value = await aiApi.chat(value) }
+  catch (e) { chatError.value = e instanceof Error ? e.message : String(e) }
+  finally { asking.value = false }
+}
 
 function toast(value: unknown) { uni.showToast({ title: value instanceof Error ? value.message : String(value), icon: 'none' }) }
 
@@ -72,6 +93,36 @@ onMounted(() => { loadTools(); loadStatus() })
       <p class="banner-desc muted">下方工具为只读查询，直接返回你本人的真实数据与来源，不做模型生成。</p>
     </view>
 
+    <view class="chat-card card">
+      <text class="eyebrow">智能问答</text>
+      <view class="chat-row">
+        <input v-model="question" class="chat-input" placeholder="例如：链表反转怎么实现？我最近有哪些待办？" @keyup.enter="ask" />
+        <button class="primary" :disabled="asking" @click="ask">{{ asking ? '思考中…' : '提问' }}</button>
+      </view>
+      <view v-if="chatError" class="query-error">{{ chatError }}</view>
+
+      <view v-if="chatResult" class="chat-result">
+        <p v-if="chatResult.answer" class="answer">{{ chatResult.answer }}</p>
+        <p v-else class="answer muted">{{ chatResult.message }}</p>
+        <p class="answer-note">
+          <template v-if="chatResult.generated">由 {{ chatResult.provider }} · {{ chatResult.model }} 依据下方来源生成，请以原文为准。</template>
+          <template v-else>{{ chatResult.message }}</template>
+        </p>
+
+        <view v-if="chatResult.sources.length" class="source-list">
+          <text class="source-title">来源（{{ chatResult.sources.length }}）</text>
+          <view v-for="(source, index) in chatResult.sources" :key="index" class="source-item">
+            <view class="source-head">
+              <text class="chip type">{{ SOURCE_LABEL[source.type] || source.type }}</text>
+              <strong>{{ source.title }}</strong>
+            </view>
+            <small v-if="source.snippet">{{ source.snippet }}</small>
+            <button v-if="source.attachmentId" class="text-button" @click="downloadKnowledge(source.attachmentId)">下载原文</button>
+          </view>
+        </view>
+      </view>
+    </view>
+
     <view class="tool-grid">
       <view v-for="tool in tools" :key="tool.code" class="tool-card card" :class="{ active: activeCode === tool.code }" @click="switchTool(tool)">
         <strong>{{ tool.name }}</strong>
@@ -116,6 +167,20 @@ onMounted(() => { loadTools(); loadStatus() })
 .test-button{white-space:nowrap;flex-shrink:0;padding:7px 12px;font-size:12px}
 .test-result{padding:8px 10px;border-radius:9px;background:#eaf7ef;color:#2e7d4f;font-size:12px}
 .test-result.fail{background:#fdf0f0;color:#b34444}
+.chat-card{display:grid;gap:10px;margin-bottom:14px}
+.chat-row{display:flex;gap:8px}
+.chat-input{flex:1;height:40px;border:1px solid var(--line);border-radius:10px;background:#fbfcfe;padding:0 11px;font-size:14px;color:var(--ink)}
+.chat-result{display:grid;gap:8px;padding:13px;background:#f7f9fc;border-radius:11px}
+.answer{margin:0;color:var(--ink);font-size:13px;line-height:1.8;white-space:pre-wrap}
+.answer.muted{color:#536b8c}
+.answer-note{margin:0;color:#8a99ad;font-size:11px;line-height:1.6}
+.source-list{display:grid;gap:8px;padding-top:8px;border-top:1px dashed var(--line)}
+.source-title{color:#7c8ba0;font-size:11px}
+.source-item{display:grid;gap:4px;padding:9px 10px;background:#fff;border:1px solid var(--line);border-radius:9px}
+.source-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.source-head strong{font-size:13px;color:var(--ink);line-height:1.5}
+.chip.type{background:#eaf1ff;color:#3a63a3}
+.source-item small{color:#536b8c;font-size:12px;line-height:1.6;word-break:break-all}
 .tool-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:14px}
 @media (max-width:600px){.tool-grid{grid-template-columns:1fr}}
 .tool-card{cursor:pointer;display:grid;gap:6px;padding:14px;border:1px solid var(--line)}
