@@ -1,14 +1,20 @@
 package cn.edu.sdu.assistant.assessment;
 
 import cn.edu.sdu.assistant.assessment.dto.AssessmentAuditView;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewPendingItem;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewRequest;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentRecord;
 import cn.edu.sdu.assistant.assessment.mapper.AssessmentRecordMapper;
 import cn.edu.sdu.assistant.assessment.service.AssessmentService;
+import cn.edu.sdu.assistant.college.entity.College;
+import cn.edu.sdu.assistant.college.entity.UserCollege;
+import cn.edu.sdu.assistant.college.mapper.CollegeMapper;
+import cn.edu.sdu.assistant.college.mapper.UserCollegeMapper;
 import cn.edu.sdu.assistant.common.exception.BusinessException;
 import cn.edu.sdu.assistant.common.security.UserContext;
 import cn.edu.sdu.assistant.user.entity.User;
 import cn.edu.sdu.assistant.user.mapper.UserMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,14 +63,22 @@ class AssessmentReviewIntegrationTest {
     private AssessmentRecordMapper records;
     @Autowired
     private UserMapper users;
+    @Autowired
+    private CollegeMapper colleges;
+    @Autowired
+    private UserCollegeMapper userColleges;
 
     private Long studentId;
     private Long reviewerId;
+    private Long collegeId;
 
     @BeforeEach
     void setUp() {
+        collegeId = insertCollege("测试学院");
         studentId = insertUser("STUDENT");
         reviewerId = insertUser("REVIEWER");
+        assignCollege(studentId, collegeId);
+        assignReviewerCollege(reviewerId, collegeId);
         UserContext.set(studentId, "STUDENT");
     }
 
@@ -166,12 +180,64 @@ class AssessmentReviewIntegrationTest {
         Long another = insertUser("STUDENT");
         UserContext.set(another, "STUDENT");
         BusinessException error = assertThrows(BusinessException.class, () -> service.history(record.getId()));
-        assertTrue(error.getMessage().contains("无权"));
+        assertTrue(error.getMessage().contains("学院审核"));
+    }
+
+    @Test
+    void 审核员看不到其他学院学生的待审记录() {
+        AssessmentRecord record = draftRecord("PHYSICAL", "BASE", "SPORTS_AWARD");
+        service.submitRecord(record.getId());
+
+        Long otherCollege = insertCollege("其他学院");
+        Long otherStudent = insertUser("STUDENT");
+        assignCollege(otherStudent, otherCollege);
+        AssessmentRecord otherRecord = draftRecordFor(otherStudent, "PHYSICAL", "BASE", "SPORTS_AWARD");
+        UserContext.set(otherStudent, "STUDENT");
+        service.submitRecord(otherRecord.getId());
+
+        UserContext.set(reviewerId, "REVIEWER");
+        List<AssessmentReviewPendingItem> pending = service.reviewPendingRecords("2025-2026");
+        assertEquals(1, pending.size());
+        assertEquals(record.getId(), pending.getFirst().record().getId());
+        assertEquals(collegeId, pending.getFirst().collegeId());
+    }
+
+    @Test
+    void 审核员不能审核其他学院学生的记录() {
+        Long otherCollege = insertCollege("其他学院");
+        Long otherStudent = insertUser("STUDENT");
+        assignCollege(otherStudent, otherCollege);
+        AssessmentRecord record = draftRecordFor(otherStudent, "PHYSICAL", "BASE", "SPORTS_AWARD");
+        UserContext.set(otherStudent, "STUDENT");
+        service.submitRecord(record.getId());
+
+        UserContext.set(reviewerId, "REVIEWER");
+        BusinessException error = assertThrows(BusinessException.class, () ->
+                service.reviewRecord(record.getId(), new AssessmentReviewRequest("APPROVED", null, "学院老师")));
+        assertTrue(error.getMessage().contains("不属于你负责的学院"));
+        assertEquals("PENDING", records.selectById(record.getId()).getStatus());
+    }
+
+    @Test
+    void 未分配学院的审核员看不到待审且不能审核() {
+        AssessmentRecord record = draftRecord("PHYSICAL", "BASE", "SPORTS_AWARD");
+        service.submitRecord(record.getId());
+
+        Long unassigned = insertUser("REVIEWER");
+        UserContext.set(unassigned, "REVIEWER");
+        assertTrue(service.reviewPendingRecords("2025-2026").isEmpty());
+        BusinessException error = assertThrows(BusinessException.class, () ->
+                service.reviewRecord(record.getId(), new AssessmentReviewRequest("APPROVED", null, "学院老师")));
+        assertTrue(error.getMessage().contains("尚未分配负责学院"));
     }
 
     private AssessmentRecord draftRecord(String category, String section, String item) {
+        return draftRecordFor(studentId, category, section, item);
+    }
+
+    private AssessmentRecord draftRecordFor(Long userId, String category, String section, String item) {
         AssessmentRecord record = new AssessmentRecord();
-        record.setUserId(studentId);
+        record.setUserId(userId);
         record.setAcademicYear("2025-2026");
         record.setCategoryCode(category);
         record.setSectionCode(section);
@@ -182,6 +248,30 @@ class AssessmentReviewIntegrationTest {
         record.setCreatedAt(LocalDateTime.now());
         records.insert(record);
         return record;
+    }
+
+    private Long insertCollege(String name) {
+        College college = new College();
+        college.setCollegeCode("T" + System.nanoTime() + ThreadLocalRandom.current().nextInt(100, 999));
+        college.setCollegeName(name);
+        college.setEnabled(true);
+        college.setSortOrder(99);
+        colleges.insert(college);
+        return college.getId();
+    }
+
+    private void assignCollege(Long userId, Long targetCollegeId) {
+        users.update(null, Wrappers.<User>lambdaUpdate()
+                .eq(User::getId, userId)
+                .set(User::getCollegeId, targetCollegeId));
+    }
+
+    private void assignReviewerCollege(Long userId, Long targetCollegeId) {
+        UserCollege relation = new UserCollege();
+        relation.setUserId(userId);
+        relation.setCollegeId(targetCollegeId);
+        relation.setCreatedAt(LocalDateTime.now());
+        userColleges.insert(relation);
     }
 
     private Long insertUser(String role) {

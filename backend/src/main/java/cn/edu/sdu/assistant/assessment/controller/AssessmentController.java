@@ -10,6 +10,7 @@ import cn.edu.sdu.assistant.assessment.dto.AssessmentRuleView;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentProfile;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentRecord;
 import cn.edu.sdu.assistant.assessment.service.AssessmentService;
+import cn.edu.sdu.assistant.college.dto.ReviewScopeView;
 import cn.edu.sdu.assistant.common.model.ApiResponse;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -101,11 +102,17 @@ public class AssessmentController {
     }
 
     /**
-     * 学院审核台：全部学生本学年待审核记录（仅学院审核账号）。
+     * 学院审核台：当前审核账号负责学院的待审核记录（仅学院审核账号）。
      */
     @GetMapping("/review/pending")
     public ApiResponse<List<AssessmentReviewPendingItem>> reviewPending(@RequestParam(required = false) String academicYear) {
         return ApiResponse.ok(service.reviewPendingRecords(academicYear));
+    }
+
+    /** 学院审核台：当前审核账号负责的学院范围与未分配提示 */
+    @GetMapping("/review/scope")
+    public ApiResponse<ReviewScopeView> reviewScope() {
+        return ApiResponse.ok(service.reviewScope());
     }
 
     /** 综测记录的提交与审核历史：本人或学院审核账号可查看 */

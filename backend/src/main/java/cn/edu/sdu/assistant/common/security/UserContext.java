@@ -10,11 +10,15 @@ public final class UserContext {
     public static Long requireUserId() { Long id = USER_ID.get(); if (id == null) throw new UnauthorizedException("请先登录"); return id; }
     /** 当前用户 id，未登录时返回 null；供审计字段等可选场景使用 */
     public static Long userIdOrNull() { return USER_ID.get(); }
-    /** 当前登录角色：STUDENT 学生 / REVIEWER 学院审核 */
+    /** 当前登录角色：STUDENT 学生 / REVIEWER 学院审核 / ADMIN 管理员 */
     public static String requireRole() { requireUserId(); String role = ROLE.get(); return role == null ? "STUDENT" : role; }
     /** 仅学院审核账号可通过，其余角色给出业务错误提示 */
     public static void requireReviewer() {
         if (!"REVIEWER".equals(requireRole())) throw new BusinessException("综测审核仅限学院审核账号操作");
+    }
+    /** 仅系统管理员可通过，用于学院字典、学生学院与审核员分工维护 */
+    public static void requireAdmin() {
+        if (!"ADMIN".equals(requireRole())) throw new BusinessException("该操作仅限管理员");
     }
     public static void clear() { USER_ID.remove(); ROLE.remove(); }
 }

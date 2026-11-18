@@ -19,6 +19,9 @@ import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.CategoryRul
 import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.ItemRule;
 import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.Option;
 import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.SectionRule;
+import cn.edu.sdu.assistant.college.dto.ReviewScopeView;
+import cn.edu.sdu.assistant.college.entity.College;
+import cn.edu.sdu.assistant.college.service.CollegeService;
 import cn.edu.sdu.assistant.common.audit.entity.AuditRecord;
 import cn.edu.sdu.assistant.common.audit.mapper.AuditRecordMapper;
 import cn.edu.sdu.assistant.common.exception.BusinessException;
@@ -72,6 +75,7 @@ public class AssessmentService {
     private final AcademicService academicService;
     private final FileAttachmentMapper attachments;
     private final UserMapper users;
+    private final CollegeService collegeService;
 
     public AssessmentRuleView rules(String academicYear) {
         String year = normalizeYear(academicYear);
@@ -209,6 +213,7 @@ public class AssessmentService {
         if (record == null) {
             throw new BusinessException("综测记录不存在");
         }
+        requireStudentInScope(record.getUserId(), "审核");
         if (!"PENDING".equals(record.getStatus())) {
             throw new BusinessException("只有待审核的记录才能审核");
         }
@@ -236,8 +241,9 @@ public class AssessmentService {
         AssessmentRecord record = records.selectById(recordId);
         if (record == null) throw new BusinessException("综测记录不存在");
         Long userId = UserContext.requireUserId();
-        if (!userId.equals(record.getUserId()) && !"REVIEWER".equals(UserContext.requireRole())) {
-            throw new BusinessException("无权查看该记录的审核历史");
+        if (!userId.equals(record.getUserId())) {
+            UserContext.requireReviewer();
+            requireStudentInScope(record.getUserId(), "查看该学生的审核历史");
         }
         List<AuditRecord> logs = audits.selectList(Wrappers.<AuditRecord>lambdaQuery()
                 .eq(AuditRecord::getBusinessType, "ASSESSMENT_RECORD")
@@ -269,25 +275,58 @@ public class AssessmentService {
         return status == null || status.isBlank() ? "DRAFT" : status;
     }
 
-    /** 学院审核台：查看全部学生本学年待审核记录（仅审核账号） */
+    /** 学院审核台：仅返回当前审核账号负责学院下属学生的待审记录 */
     public List<AssessmentReviewPendingItem> reviewPendingRecords(String academicYear) {
         UserContext.requireReviewer();
         String year = normalizeYear(academicYear);
+        List<College> scopeColleges = collegeService.collegesOfReviewer(UserContext.requireUserId());
+        if (scopeColleges.isEmpty()) return List.of();
+        List<Long> collegeIds = scopeColleges.stream().map(College::getId).toList();
+        List<Long> studentIds = users.selectList(Wrappers.<User>lambdaQuery()
+                        .eq(User::getRole, "STUDENT")
+                        .in(User::getCollegeId, collegeIds))
+                .stream().map(User::getId).toList();
+        if (studentIds.isEmpty()) return List.of();
         List<AssessmentRecord> pending = records.selectList(Wrappers.<AssessmentRecord>lambdaQuery()
                 .eq(AssessmentRecord::getAcademicYear, year)
                 .eq(AssessmentRecord::getStatus, "PENDING")
+                .in(AssessmentRecord::getUserId, studentIds)
                 .orderByAsc(AssessmentRecord::getSubmittedAt)
                 .orderByAsc(AssessmentRecord::getId));
         Map<Long, User> userMap = studentMap(pending);
         Map<Long, String> evidenceNames = evidenceNames(pending);
+        Map<Long, String> collegeNames = scopeColleges.stream()
+                .collect(Collectors.toMap(College::getId, College::getCollegeName));
         return pending.stream().map(record -> {
             User student = userMap.get(record.getUserId());
+            Long collegeId = student == null ? null : student.getCollegeId();
             return new AssessmentReviewPendingItem(record, record.getUserId(),
                     student == null ? null : student.getStudentNo(),
                     student == null ? null : student.getDisplayName(),
+                    collegeId, collegeId == null ? null : collegeNames.get(collegeId),
                     record.getEvidenceAttachmentId() == null ? null
                             : evidenceNames.get(record.getEvidenceAttachmentId()));
         }).toList();
+    }
+
+    /** 当前审核账号的学院范围：未分配学院时前端展示提示 */
+    public ReviewScopeView reviewScope() {
+        return collegeService.scope();
+    }
+
+    /** 校验待审学生是否属于当前审核账号负责的学院，越权与无学院均拒绝 */
+    private void requireStudentInScope(Long studentUserId, String action) {
+        List<Long> scope = collegeService.collegeIdsOfUser(UserContext.requireUserId());
+        if (scope.isEmpty()) {
+            throw new BusinessException("当前审核账号尚未分配负责学院，无法" + action + "，请联系管理员");
+        }
+        College college = collegeService.collegeOfStudent(studentUserId);
+        if (college == null) {
+            throw new BusinessException("该学生尚未归属学院，暂无法" + action);
+        }
+        if (!scope.contains(college.getId())) {
+            throw new BusinessException("该学生不属于你负责的学院，无法" + action);
+        }
     }
 
     /** 导出当前学年的综测汇总与明细（xlsx，两个工作表） */
