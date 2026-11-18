@@ -17,14 +17,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 按表头识别课程表/实验安排表。只处理“长表”结构（每行一条安排），
- * 网格型课表（表头为节次、单元格内是课程）不在支持范围，会返回 null 由调用方提示。
+ * 按表头识别课程表/实验安排表，只处理“长表”结构（每行一条安排）。
+ * 网格型课表由 {@link GridScheduleParser} 处理；两者都不匹配时返回 null 由调用方提示。
  */
 public final class ScheduleTableParser {
     public record ParsedRow(int rowNo, String sheetName, String candidateType, Map<String, String> raw, CourseScheduleCandidate candidate, String status) {}
     public record SheetResult(String tableType, String semester, int headerRow, List<ParsedRow> rows) {}
 
-    private static final Pattern SEMESTER = Pattern.compile("(\\d{4})\\s*[-—]\\s*(\\d{4}).*第([一二])学期");
+    private static final Pattern SEMESTER = Pattern.compile("(\\d{4})\\s*[-—]\\s*(\\d{4}).*第\\s*([一二12])\\s*学期");
     private static final Pattern CLOCK = Pattern.compile("^\\d{1,2}:\\d{2}$");
 
     private ScheduleTableParser() {}
@@ -86,7 +86,7 @@ public final class ScheduleTableParser {
             if (text.contains("时间") || text.contains("节次")) { cols.putIfAbsent("time", c); continue; }
             if (text.contains("机房") || text.contains("地点") || text.contains("教室")) { cols.putIfAbsent("location", c); continue; }
             if (text.contains("教师") || text.contains("老师")) { cols.putIfAbsent("teacher", c); continue; }
-            if (text.contains("实验课程") || text.contains("课程名") || text.equals("课程") || text.contains("教学内容")) { cols.putIfAbsent("content", c); }
+            if (text.contains("实验课程") || text.contains("课程名") || text.equals("课程") || text.contains("课程安排") || text.contains("教学内容")) { cols.putIfAbsent("content", c); }
         }
         return cols;
     }
@@ -117,7 +117,7 @@ public final class ScheduleTableParser {
     public static String parseSemester(String title) {
         if (title == null) return "";
         Matcher m = SEMESTER.matcher(title);
-        return m.find() ? m.group(1) + "-" + m.group(2) + "-" + ("一".equals(m.group(3)) ? "1" : "2") : "";
+        return m.find() ? m.group(1) + "-" + m.group(2) + "-" + ("一".equals(m.group(3)) || "1".equals(m.group(3)) ? "1" : "2") : "";
     }
 
     static int weekday(String text) {

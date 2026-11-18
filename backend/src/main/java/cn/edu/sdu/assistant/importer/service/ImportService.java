@@ -111,6 +111,7 @@ public class ImportService {
             List<ScheduleTableParser.SheetResult> results = new ArrayList<>();
             for (Sheet sheet : workbook) {
                 ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
+                if (result == null) result = GridScheduleParser.detect(sheet, formatter);
                 if (result != null) results.add(result);
             }
             if (results.isEmpty()) {
@@ -128,7 +129,7 @@ public class ImportService {
                 }
                 String unsupported = TableTypeDetector.detect(workbook, formatter);
                 if (unsupported == null) {
-                    throw new BusinessException("未识别到课表或成绩表结构。课表需表头包含“星期”和“课程/实验课程安排”；成绩表需包含课程名称、学分与成绩或绩点列");
+                    throw new BusinessException("未识别到课表或成绩表结构。课表需表头包含“星期”和“课程/实验课程安排”，或为左侧节次、表头星期一到星期日的网格课表；成绩表需包含课程名称、学分与成绩或绩点列");
                 }
                 batch.setStatus("UNSUPPORTED_TYPE");
                 batch.setDetectedType(unsupported);

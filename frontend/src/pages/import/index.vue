@@ -8,7 +8,7 @@ type CandidateRow=ImportCandidate&{parsed:Record<string,any>}
 const capability=ref<Record<string,any>>({}), result=ref<ImportBatchView>(), rows=ref<CandidateRow[]>([]), uploading=ref(false), error=ref(''), query=ref(''), visibleCount=ref(40)
 const filtered=computed(()=>rows.value.filter(r=>!query.value||JSON.stringify(r.parsed).includes(query.value)).slice(0,visibleCount.value))
 const ocrConfigured=computed(()=>Boolean((capability.value.ocr as Record<string,unknown>|undefined)?.configured))
-/** 仅支持长表：这里给出列名与拆分方法，避免用户直接上传网格表 */
+/** 课表支持长表与网格表：这里给出长表列名与网格表识别要求 */
 const showGuide=ref(false)
 const guideColumns='课程名称,教师,星期,开始节次,结束节次,周次,地点'
 const guideExample='高等数学,张老师,1,1,2,1-16,中心校区A101'
@@ -34,7 +34,7 @@ const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDUL
   <view class="privacy-note"><strong>确认后写入</strong><text>原始文件会保留。系统不会把不确定的时间或课程信息直接加入正式课表。</text></view>
   <view class="guide card">
     <view class="guide-head" @click="showGuide=!showGuide">
-      <view><strong>课表请使用「长表」格式</strong><p>每行一条上课安排，不支持网格样式课表</p></view>
+      <view><strong>课表支持「长表」或「网格」格式</strong><p>长表每行一条安排；网格表需表头为星期一到星期日、左侧为节次</p></view>
       <text class="guide-toggle">{{showGuide?'收起':'查看要求'}}</text>
     </view>
     <view v-if="showGuide" class="guide-body">
@@ -43,7 +43,7 @@ const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDUL
         <view class="guide-row head"><text>课程名称</text><text>教师</text><text>星期</text><text>开始节次</text><text>结束节次</text><text>周次</text><text>地点</text></view>
         <view class="guide-row"><text>高等数学</text><text>张老师</text><text>1</text><text>1</text><text>2</text><text>1-16</text><text>中心校区A101</text></view>
       </view>
-      <p class="guide-tip">如果是网格课表：把每个格子拆成一行，同一门课有多个时间段就写多行，再另存为 Excel 上传。</p>
+      <p class="guide-tip">网格课表可直接上传：系统会读取单元格中的课程、教师、地点与周次，并自动跳过合并单元格的重复内容。若表中没有具体上课时间，候选会标记为「需补充」，确认前请补齐时间。</p>
       <button class="ghost guide-copy" @click="copyTemplate">复制模板表头</button>
     </view>
   </view>
