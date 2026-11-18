@@ -1,0 +1,9 @@
+spring:
+  main:
+    banner-mode: off
+app:
+  # 集成测试不触发定时抓取与真实 AI 调用
+  information:
+    fetch-cron: "0 0 0 1 1 *"
+  ai:
+    api-key: ""
