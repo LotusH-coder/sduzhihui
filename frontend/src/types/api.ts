@@ -12,7 +12,7 @@ export interface FileAttachment { id:number; originalName:string; fileSize:numbe
 export interface ImportBatch { id:number; importType:string; detectedType?:string; fileName:string; status:string; totalRows:number; validRows:number; errorMessage?:string }
 export interface ImportCandidate { id:number; rowNo:number; sourceSheet:string; candidateType?:string; rawJson:string; parsedJson:string; status:string }
 export interface ImportBatchView { batch:ImportBatch; candidates:ImportCandidate[]; capability:Record<string,unknown> }
-export interface TimelineItem { key:string; itemType:string; title:string; subtitle?:string; startAt:string; endAt?:string; weekday:number; courseId?:number; sourceId?:number; status:string }
+export interface TimelineItem { key:string; itemType:string; title:string; subtitle?:string; startAt:string; endAt?:string; weekday:number; courseId?:number; sourceId?:number; status:string; teacher?:string; location?:string; weeks?:string }
 export interface CalendarEvent {
   id:number; userId?:number; title:string; eventType?:string
   startAt:string; endAt?:string; location?:string

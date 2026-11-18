@@ -40,7 +40,7 @@
 | DELETE | `/experiments/artifacts/{id}` | 移除实验成果记录（保留原始文件） | 已实现 |
 | GET | `/experiments/tasks/{id}/artifacts` | 查询实验成果（含附件名、大小与类型） | 已实现 |
 | GET | `/files/{id}/download` | 下载附件；属主本人可访问，学院审核账号可下载学生的综测证明材料（业务类型 `ASSESSMENT`） | 已实现 |
-| GET | `/timeline/week` | 按周聚合课程、实验课、实验计划与截止时间 | 已实现 |
+| GET | `/timeline/week` | 按周聚合课程、实验课、实验计划与截止时间；课程项额外返回 `teacher/location/weeks` | 已实现 |
 | GET | `/semesters` | 学期列表（学年、学期、开学日期、总周数） | 已实现 |
 | GET | `/semesters/current` | 当前学期；前端据此计算第几周 | 已实现 |
 | GET | `/imports/capabilities` | 查询 Excel/PDF/图片/OCR 能力状态 | 已实现 |

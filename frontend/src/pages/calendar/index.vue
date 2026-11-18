@@ -18,6 +18,8 @@ const eventFilter = ref<'ALL' | 'PERSONAL' | 'DEADLINE' | 'INFORMATION'>('ALL')
 const showAdd = ref(false)
 const showEdit = ref(false)
 const editing = ref<CalendarEvent | null>(null)
+const courseInfo = ref<TimelineItem | null>(null)
+const hoverCard = ref<{ item: TimelineItem; left: number; top: number } | null>(null)
 const eventTypes = ['PERSONAL', 'DEADLINE', 'INFORMATION', 'COURSE', 'LAB_CLASS', 'EXPERIMENT']
 const eventTypeLabels: Record<string, string> = { PERSONAL: '个人', DEADLINE: '截止', INFORMATION: '信息', COURSE: '课程', LAB_CLASS: '实验课', EXPERIMENT: '实验任务' }
 
@@ -87,6 +89,41 @@ const color = (item: TimelineItem) => {
   return `course c${(item.courseId || 1) % 4}`
 }
 
+const isCourseItem = (item: TimelineItem) => item.itemType === 'COURSE' || item.itemType === 'LAB_CLASS'
+const weekdayText = (weekday?: number) => weekday && dayNames[weekday - 1] ? `周${dayNames[weekday - 1]}` : '—'
+const timeRange = (item: TimelineItem) => {
+  const start = new Date(item.startAt)
+  const end = item.endAt ? new Date(item.endAt) : null
+  if (Number.isNaN(start.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(start.getHours())}:${pad(start.getMinutes())}${end && !Number.isNaN(end.getTime()) ? `–${pad(end.getHours())}:${pad(end.getMinutes())}` : ''}`
+}
+/** 将 1-16 / 3,5,7-9 等周次文本格式化为开课说明 */
+const weeksText = (weeks?: string) => {
+  if (!weeks || !weeks.trim()) return '每周开课'
+  const cleaned = weeks.replace(/第/g, '').replace(/周/g, '').trim()
+  return `第${cleaned.replace(/,/g, '、')}周开课`
+}
+function openCourseInfo(item: TimelineItem) {
+  if (isCourseItem(item)) courseInfo.value = item
+}
+/** 桌面端悬浮课程卡片时展示详情，移动端不触发 */
+function hoverCourse(item: TimelineItem) {
+  if (!isCourseItem(item)) return
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  if (typeof window.matchMedia === 'function' && !window.matchMedia('(hover: hover)').matches) return
+  // uni-app H5 的事件对象不保证携带真实 DOM，按数据键查找课程卡片
+  const target = Array.from(document.querySelectorAll<HTMLElement>('[data-timeline-key]'))
+    .find(node => node.dataset.timelineKey === item.key)
+  if (!target) return
+  const rect = target.getBoundingClientRect()
+  const width = 264
+  const left = Math.max(12, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 12))
+  const top = Math.min(rect.bottom + 8, window.innerHeight - 230)
+  hoverCard.value = { item, left, top }
+}
+function hideCourse() { hoverCard.value = null }
+
 const filteredEvents = computed(() => {
   const now = Date.now()
   const list = eventFilter.value === 'ALL'
@@ -121,6 +158,7 @@ function clock(value?: string) {
 
 async function loadWeek() {
   loading.value = true; error.value = ''
+  hoverCard.value = null; courseInfo.value = null
   try {
     const y = weekStart.value.getFullYear()
     const m = String(weekStart.value.getMonth() + 1).padStart(2, '0')
@@ -295,11 +333,11 @@ onMounted(bootstrap)
             <small>{{ slot.range.split('–')[1] }}</small>
           </view>
           <view v-for="dayIndex in 7" :key="`${slot.label}-${dayIndex}`" class="schedule-cell">
-            <view v-for="item in (placed[`${dayIndex}-${slotIndex}`] || [])" :key="item.key" class="event-card" :class="color(item)">
+            <view v-for="item in (placed[`${dayIndex}-${slotIndex}`] || [])" :key="item.key" :data-timeline-key="item.key" class="event-card" :class="[color(item), { clickable: isCourseItem(item) }]" @click="openCourseInfo(item)" @mouseenter="hoverCourse(item)" @mouseleave="hideCourse">
               <view class="type">{{ item.itemType === 'LAB_CLASS' ? '实验课' : item.itemType.includes('DEADLINE') ? '截止' : '课程' }}</view>
               <strong>{{ item.title }}</strong>
-              <small>{{ item.subtitle || '未填写地点' }}</small>
-              <small>{{ String(new Date(item.startAt).getHours()).padStart(2, '0') }}:{{ String(new Date(item.startAt).getMinutes()).padStart(2, '0') }}</small>
+              <small>{{ item.location || item.subtitle || '未填写地点' }}</small>
+              <small>{{ timeRange(item).split('–')[0] }}</small>
             </view>
           </view>
         </template>
@@ -345,6 +383,30 @@ onMounted(bootstrap)
           <button class="danger" @click="removeEvent(ev)">删除</button>
         </view>
         <view class="ev-actions" v-else><text class="readonly-tip">只读</text></view>
+      </view>
+    </view>
+  </view>
+
+  <view v-if="hoverCard" class="course-hover" :style="{ left: hoverCard.left + 'px', top: hoverCard.top + 'px' }">
+    <strong>{{ hoverCard.item.title }}</strong>
+    <view class="hover-row"><text>教师</text><span>{{ hoverCard.item.teacher || '—' }}</span></view>
+    <view class="hover-row"><text>地点</text><span>{{ hoverCard.item.location || '—' }}</span></view>
+    <view class="hover-row"><text>时间</text><span>{{ weekdayText(hoverCard.item.weekday) }} {{ timeRange(hoverCard.item) }}</span></view>
+    <view class="hover-row"><text>开课周</text><span>{{ weeksText(hoverCard.item.weeks) }}</span></view>
+  </view>
+
+  <view v-if="courseInfo" class="mask" @click.self="courseInfo = null">
+    <view class="dialog card course-dialog">
+      <view class="dialog-head">
+        <view><text class="eyebrow">COURSE</text><h3>课程信息</h3></view>
+        <button class="close-btn" @click="courseInfo = null">×</button>
+      </view>
+      <view class="course-fields">
+        <view class="course-field"><text>课程</text><strong>{{ courseInfo.title }}</strong></view>
+        <view class="course-field"><text>教师</text><strong>{{ courseInfo.teacher || '—' }}</strong></view>
+        <view class="course-field"><text>地点</text><strong>{{ courseInfo.location || '—' }}</strong></view>
+        <view class="course-field"><text>上课时间</text><strong>{{ weekdayText(courseInfo.weekday) }} {{ timeRange(courseInfo) }}</strong></view>
+        <view class="course-field"><text>开课周</text><strong>{{ weeksText(courseInfo.weeks) }}</strong></view>
       </view>
     </view>
   </view>
@@ -438,6 +500,8 @@ onMounted(bootstrap)
 .time-cell small{font-size:12px;color:#667389;margin-top:5px}
 .schedule-cell{height:144px;padding:4px;background:#fffef2;display:grid;gap:4px;align-content:start}
 .event-card{padding:9px;border-radius:12px;color:#fff;display:grid;gap:4px;min-height:62px;box-shadow:0 5px 12px rgba(36,58,90,.1)}
+.event-card.clickable{cursor:pointer;transition:transform .15s,box-shadow .15s}
+.event-card.clickable:hover{transform:translateY(-2px);box-shadow:0 9px 18px rgba(36,58,90,.22)}
 .event-card strong{font-size:14px;line-height:1.35}
 .event-card small{font-size:11px;opacity:.9}
 .event-card .type{font-size:10px;opacity:.78}
@@ -488,6 +552,16 @@ onMounted(bootstrap)
 .dialog label{display:block;margin:12px 0 6px;font-size:14px;font-weight:650;color:#36506f}
 .dialog input{width:100%;border:1px solid var(--line);border-radius:10px;background:#fafcff;padding:10px 13px;font-size:14px;height:42px}
 .dialog .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.course-hover{position:fixed;z-index:40;width:264px;padding:13px 14px;border-radius:14px;background:#fff;border:1px solid var(--line);box-shadow:0 16px 38px rgba(20,48,92,.2);pointer-events:none}
+.course-hover>strong{display:block;font-size:13px;color:var(--ink);margin-bottom:8px}
+.hover-row{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:11px;line-height:1.5}
+.hover-row text{color:#8a99ad;flex-shrink:0}
+.hover-row span{color:#3c5374;text-align:right}
+.course-fields{display:grid;gap:0;border-top:1px solid var(--line)}
+.course-field{display:flex;justify-content:space-between;gap:18px;padding:14px 2px;border-bottom:1px solid var(--line);font-size:14px}
+.course-field text{color:var(--muted);flex-shrink:0}
+.course-field strong{color:var(--ink);font-weight:600;text-align:right;line-height:1.6}
+@media(max-width:800px){.course-dialog{width:min(360px,100%)}.course-field{padding:12px 0;font-size:13px}}
 .mini-chips{display:flex;flex-wrap:wrap;gap:5px}
 .confirm{display:flex!important;align-items:center;gap:10px;font-weight:500!important;color:#36506f!important}
 .submit{width:100%;height:46px;border-radius:12px;background:var(--primary);color:#fff;font-weight:700;margin-top:18px;font-size:15px;border:0;cursor:pointer}
