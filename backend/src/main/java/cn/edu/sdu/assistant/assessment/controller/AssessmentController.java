@@ -1,5 +1,6 @@
 package cn.edu.sdu.assistant.assessment.controller;
 
+import cn.edu.sdu.assistant.assessment.dto.AssessmentAuditView;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentOverview;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentProfileRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentRecordRequest;
@@ -105,6 +106,12 @@ public class AssessmentController {
     @GetMapping("/review/pending")
     public ApiResponse<List<AssessmentReviewPendingItem>> reviewPending(@RequestParam(required = false) String academicYear) {
         return ApiResponse.ok(service.reviewPendingRecords(academicYear));
+    }
+
+    /** 综测记录的提交与审核历史：本人或学院审核账号可查看 */
+    @GetMapping("/records/{id}/history")
+    public ApiResponse<List<AssessmentAuditView>> history(@PathVariable Long id) {
+        return ApiResponse.ok(service.history(id));
     }
 
     @GetMapping("/export")

@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
+import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, AssessmentAuditItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
 
 export const authApi = {
   login: (studentNo: string, password: string) => request<LoginResult>({ url: '/auth/login', method: 'POST', data: { studentNo, password } }),
@@ -116,6 +116,7 @@ export const assessmentApi = {
   submitAll:(academicYear:string)=>request<{academicYear:string;submitted:number}>({url:`/assessment/records/submit-all?academicYear=${encodeURIComponent(academicYear)}`,method:'POST'}),
   reviewRecord:(id:number,data:AssessmentReviewPayload)=>request<AssessmentRecord>({url:`/assessment/records/${id}/review`,method:'POST',data}),
   reviewPending:(academicYear:string)=>request<AssessmentReviewPendingItem[]>({url:`/assessment/review/pending?academicYear=${encodeURIComponent(academicYear)}`,method:'GET'}),
+  auditHistory:(id:number)=>request<AssessmentAuditItem[]>({url:`/assessment/records/${id}/history`,method:'GET'}),
 }
 export const knowledgeApi = {
   list:(params:{query?:string;courseId?:number;semester?:string;docType?:string;indexStatus?:string;page?:number;size?:number})=>{

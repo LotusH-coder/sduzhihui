@@ -77,6 +77,7 @@
 | GET/PUT | `/assessment/profile` | 学年档案：体测是否达标、德育扣分/互评/教师评议 | 已实现 |
 | GET/POST | `/assessment/records` | 查询/创建本人综测记录 | 已实现 |
 | PUT/DELETE | `/assessment/records/{id}` | 编辑/删除本人综测记录 | 已实现 |
+| GET | `/assessment/records/{id}/history` | 提交/审核历史留痕（操作人、前后状态、意见、时间），本人与学院审核账号可查看 | 已实现 |
 
 ## 学业中心约定
 
@@ -99,6 +100,7 @@
 - 综合评价成绩=学业水平（学业中心学分加权平均分）×90%+素质能力×10%；学业成绩未录入时总分为空，前端显示“待录入”，不猜测换算口径。
 - 记录状态流转：`DRAFT`（草稿，不计入汇总）→ `PENDING`（已提交，待学院审核）→ `APPROVED`（学院通过）/ `REJECTED`（学院退回，必须填写意见，可修改后重新提交）；`CONFIRMED` 作为兼容的历史已确认状态。删除采用逻辑删除。
 - 审核权限：`POST /assessment/records/{id}/review` 与 `GET /assessment/review/pending`（学院审核台，跨学生列出全部待审记录，含学生学号/姓名与证明材料文件名 `evidenceName`）仅限 `REVIEWER` 角色账号调用，学生账号调用返回业务错误；审核人默认取当前审核账号的显示名。审核员可经 `GET /files/{id}/download` 直接下载待审记录的证明材料。开发环境演示账号：学生 `2024000000`、学院审核 `8888000000`（密码均为 `Sdu@2026`）。
+- 审核留痕：每次提交与审核都会写入 `audit_record`（业务类型 `ASSESSMENT_RECORD`），记录操作人、前后状态、审核意见与时间；`GET /assessment/records/{id}/history` 返回按时间排序的历史，学生只能查看自己的记录，`REVIEWER` 可查看全部。
 
 ## 知识库约定
 

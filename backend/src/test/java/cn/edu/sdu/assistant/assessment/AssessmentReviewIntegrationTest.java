@@ -1,5 +1,6 @@
 package cn.edu.sdu.assistant.assessment;
 
+import cn.edu.sdu.assistant.assessment.dto.AssessmentAuditView;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewRequest;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentRecord;
 import cn.edu.sdu.assistant.assessment.mapper.AssessmentRecordMapper;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -131,6 +133,40 @@ class AssessmentReviewIntegrationTest {
         Long another = insertUser("STUDENT");
         UserContext.set(another, "STUDENT");
         assertThrows(BusinessException.class, () -> service.submitRecord(other.getId()));
+    }
+
+    @Test
+    void 提交与审核过程会留下历史记录() {
+        AssessmentRecord record = draftRecord("PHYSICAL", "BASE", "SPORTS_AWARD");
+        service.submitRecord(record.getId());
+
+        List<AssessmentAuditView> submitted = service.history(record.getId());
+        assertEquals(1, submitted.size());
+        assertEquals("DRAFT", submitted.getFirst().fromStatus());
+        assertEquals("PENDING", submitted.getFirst().toStatus());
+
+        UserContext.set(reviewerId, "REVIEWER");
+        service.reviewRecord(record.getId(),
+                new AssessmentReviewRequest("APPROVED", "材料齐全", "学院老师"));
+
+        List<AssessmentAuditView> all = service.history(record.getId());
+        assertEquals(2, all.size());
+        AssessmentAuditView reviewed = all.get(1);
+        assertEquals("PENDING", reviewed.fromStatus());
+        assertEquals("APPROVED", reviewed.toStatus());
+        assertEquals("材料齐全", reviewed.comment());
+        assertEquals("集成测试REVIEWER", reviewed.operatorName());
+    }
+
+    @Test
+    void 学生不能查看他人的审核历史() {
+        AssessmentRecord record = draftRecord("PHYSICAL", "BASE", "SPORTS_AWARD");
+        service.submitRecord(record.getId());
+
+        Long another = insertUser("STUDENT");
+        UserContext.set(another, "STUDENT");
+        BusinessException error = assertThrows(BusinessException.class, () -> service.history(record.getId()));
+        assertTrue(error.getMessage().contains("无权"));
     }
 
     private AssessmentRecord draftRecord(String category, String section, String item) {

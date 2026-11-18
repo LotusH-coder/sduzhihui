@@ -1,6 +1,7 @@
 package cn.edu.sdu.assistant.assessment.service;
 
 import cn.edu.sdu.assistant.academic.service.AcademicService;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentAuditView;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentCalculation;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentOverview;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentProfileRequest;
@@ -18,6 +19,8 @@ import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.CategoryRul
 import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.ItemRule;
 import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.Option;
 import cn.edu.sdu.assistant.assessment.service.AssessmentRuleCatalog.SectionRule;
+import cn.edu.sdu.assistant.common.audit.entity.AuditRecord;
+import cn.edu.sdu.assistant.common.audit.mapper.AuditRecordMapper;
 import cn.edu.sdu.assistant.common.exception.BusinessException;
 import cn.edu.sdu.assistant.common.security.UserContext;
 import cn.edu.sdu.assistant.file.entity.FileAttachment;
@@ -65,6 +68,7 @@ public class AssessmentService {
     private final AssessmentRuleSetMapper ruleSets;
     private final AssessmentProfileMapper profiles;
     private final AssessmentRecordMapper records;
+    private final AuditRecordMapper audits;
     private final AcademicService academicService;
     private final FileAttachmentMapper attachments;
     private final UserMapper users;
@@ -169,8 +173,10 @@ public class AssessmentService {
     public AssessmentRecord submitRecord(Long id) {
         AssessmentRecord record = requireOwned(id);
         if (!editable(record)) throw new BusinessException("该记录已在审核流程中，无需重复提交");
+        String before = normalizeStatus(record.getStatus());
         markSubmitted(record);
         records.updateById(record);
+        audit(record, before, "PENDING", null);
         return record;
     }
 
@@ -184,8 +190,10 @@ public class AssessmentService {
                 .eq(AssessmentRecord::getAcademicYear, year)
                 .in(AssessmentRecord::getStatus, EDITABLE_STATUSES));
         for (AssessmentRecord record : pending) {
+            String before = normalizeStatus(record.getStatus());
             markSubmitted(record);
             records.updateById(record);
+            audit(record, before, "PENDING", null);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("academicYear", year);
@@ -212,13 +220,53 @@ public class AssessmentService {
         if ("REJECTED".equals(decision) && comment == null) {
             throw new BusinessException("退回时请填写审核意见");
         }
+        String before = normalizeStatus(record.getStatus());
         record.setStatus(decision);
         record.setReviewer(trim(request.reviewer()) == null ? reviewerDisplayName() : trim(request.reviewer()));
         record.setReviewComment(comment);
         record.setReviewedAt(LocalDateTime.now());
         record.setUpdatedAt(LocalDateTime.now());
         records.updateById(record);
+        audit(record, before, decision, comment);
         return record;
+    }
+
+    /** 查看某条综测记录的提交/审核历史：本人可看，学院审核账号可看全部 */
+    public List<AssessmentAuditView> history(Long recordId) {
+        AssessmentRecord record = records.selectById(recordId);
+        if (record == null) throw new BusinessException("综测记录不存在");
+        Long userId = UserContext.requireUserId();
+        if (!userId.equals(record.getUserId()) && !"REVIEWER".equals(UserContext.requireRole())) {
+            throw new BusinessException("无权查看该记录的审核历史");
+        }
+        List<AuditRecord> logs = audits.selectList(Wrappers.<AuditRecord>lambdaQuery()
+                .eq(AuditRecord::getBusinessType, "ASSESSMENT_RECORD")
+                .eq(AuditRecord::getBusinessId, recordId)
+                .orderByAsc(AuditRecord::getCreatedAt)
+                .orderByAsc(AuditRecord::getId));
+        List<Long> operatorIds = logs.stream().map(AuditRecord::getOperatorId).distinct().toList();
+        Map<Long, String> names = operatorIds.isEmpty() ? Map.of()
+                : users.selectBatchIds(operatorIds).stream()
+                        .collect(Collectors.toMap(User::getId,
+                                user -> user.getDisplayName() == null ? "未知用户" : user.getDisplayName(),
+                                (first, second) -> first));
+        return logs.stream().map(log -> new AssessmentAuditView(log.getId(), log.getFromStatus(),
+                log.getToStatus(), log.getComment(), names.get(log.getOperatorId()), log.getCreatedAt())).toList();
+    }
+
+    private void audit(AssessmentRecord record, String fromStatus, String toStatus, String comment) {
+        AuditRecord log = new AuditRecord();
+        log.setBusinessType("ASSESSMENT_RECORD");
+        log.setBusinessId(record.getId());
+        log.setOperatorId(UserContext.requireUserId());
+        log.setFromStatus(fromStatus);
+        log.setToStatus(toStatus);
+        log.setComment(comment);
+        audits.insert(log);
+    }
+
+    private String normalizeStatus(String status) {
+        return status == null || status.isBlank() ? "DRAFT" : status;
     }
 
     /** 学院审核台：查看全部学生本学年待审核记录（仅审核账号） */

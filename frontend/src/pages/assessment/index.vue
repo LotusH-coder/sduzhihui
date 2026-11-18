@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
 import { assessmentApi, exportAssessment, previewFile, uploadFile } from '../../api'
 import { useUserStore } from '../../stores/user'
-import type { AssessmentCategoryRule, AssessmentItemRule, AssessmentOverview, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPendingItem, AssessmentSectionRule } from '../../types/api'
+import type { AssessmentAuditItem, AssessmentCategoryRule, AssessmentItemRule, AssessmentOverview, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPendingItem, AssessmentSectionRule } from '../../types/api'
 
 interface FlatItem { category: AssessmentCategoryRule; section: AssessmentSectionRule; item: AssessmentItemRule }
 interface RecordFormState {
@@ -50,6 +50,10 @@ const userStore = useUserStore()
 const isReviewer = computed(() => userStore.isReviewer)
 const pendingItems = ref<AssessmentReviewPendingItem[]>([])
 const pendingLoading = ref(false)
+const auditOpen = ref(false)
+const auditLoading = ref(false)
+const auditTarget = ref<AssessmentRecord | null>(null)
+const auditItems = ref<AssessmentAuditItem[]>([])
 
 const STATUS_META: Record<string, { label: string; cls: string }> = {
   DRAFT: { label: '草稿', cls: 'draft' },
@@ -352,6 +356,18 @@ async function confirmReview(decision: 'APPROVED' | 'REJECTED') {
     toast(decision === 'APPROVED' ? '已审核通过，计入该学生综测汇总' : '已退回，学生可修改后重新提交')
   } catch (error) { toast(error) } finally { reviewSaving.value = false }
 }
+async function openAudit(record: AssessmentRecord) {
+  auditTarget.value = record
+  auditOpen.value = true
+  auditLoading.value = true
+  auditItems.value = []
+  try { auditItems.value = await assessmentApi.auditHistory(record.id) }
+  catch (error) { toast(error) }
+  finally { auditLoading.value = false }
+}
+function statusText(status: string) {
+  return STATUS_META[status]?.label || status || '—'
+}
 async function doExport() {
   exporting.value = true
   try { await exportAssessment(academicYear.value); toast('已开始导出 Excel') } catch (error) { toast(error) } finally { exporting.value = false }
@@ -413,6 +429,7 @@ onMounted(refresh)
         <text data-label="提交时间" class="pending-time">{{ item.record.submittedAt ? item.record.submittedAt.replace('T', ' ').slice(0, 16) : '—' }}</text>
         <view class="row-actions">
           <button v-if="item.record.evidenceAttachmentId" class="text-button" @click="viewEvidence(item.record)">材料</button>
+          <button class="text-button" @click="openAudit(item.record)">历史</button>
           <button class="text-button review" @click="openReview(item.record, pendingLabel(item), item.evidenceName || '')">审核</button>
         </view>
       </view>
@@ -500,6 +517,7 @@ onMounted(refresh)
           <button v-if="canEdit(record)" class="text-button" @click="submitOne(record)">提交</button>
           <button v-if="isReviewer && canReview(record)" class="text-button review" @click="openReview(record)">审核</button>
           <button v-if="record.evidenceAttachmentId" class="text-button" @click="viewEvidence(record)">材料</button>
+          <button v-if="record.status !== 'DRAFT'" class="text-button" @click="openAudit(record)">历史</button>
           <button v-if="canEdit(record)" class="text-button delete" @click="removeRecord(record)">删除</button>
         </view>
       </view>
@@ -586,6 +604,31 @@ onMounted(refresh)
       </view>
     </view>
   </view>
+
+  <view v-if="auditOpen" class="overlay" @click.self="auditOpen = false">
+    <view class="modal card audit-modal">
+      <view class="panel-head">
+        <view>
+          <h3>审核历史</h3>
+          <p>{{ auditTarget ? itemName(auditTarget.itemCode) : '' }} · 按时间顺序展示提交与审核记录</p>
+        </view>
+        <text class="close" @click="auditOpen = false">×</text>
+      </view>
+      <view v-if="auditLoading" class="empty"><p>正在加载历史…</p></view>
+      <view v-else-if="!auditItems.length" class="empty"><strong>暂无审核记录</strong><p>提交或审核后会在这里留下记录。</p></view>
+      <view v-else class="audit-list">
+        <view v-for="log in auditItems" :key="log.id" class="audit-row">
+          <view class="audit-head">
+            <strong>{{ statusText(log.fromStatus) }} → {{ statusText(log.toStatus) }}</strong>
+            <small>{{ log.createdAt ? log.createdAt.replace('T', ' ').slice(0, 16) : '—' }}</small>
+          </view>
+          <view class="audit-meta">操作人：{{ log.operatorName || '—' }}</view>
+          <p v-if="log.comment" class="audit-comment">意见：{{ log.comment }}</p>
+        </view>
+      </view>
+      <view class="modal-actions"><button class="ghost" @click="auditOpen = false">关闭</button></view>
+    </view>
+  </view>
 </AppShell>
 </template>
 
@@ -609,6 +652,7 @@ button{font-size:14px}.hero-meta{font-size:13px}.hero-main p{font-size:13px}.sma
 .review-note{padding:10px 12px;background:#fff7e6;border-radius:10px;color:#8a7a5a;font-size:12px;line-height:1.7;margin-top:12px}
 .review-desk{margin-top:15px;padding:20px;border-top:3px solid #7b52d9}.pending-list{display:grid;gap:0}.pending-row{display:grid;grid-template-columns:minmax(220px,1.5fr) 80px minmax(130px,auto) auto;gap:10px;align-items:center;padding:13px 12px;border-bottom:1px solid var(--line);font-size:13px}.pending-row:last-child{border-bottom:0}.pending-main{display:grid;gap:3px;min-width:0}.pending-main strong{font-size:14px}.pending-main small{color:#8a99ad;font-size:12px;line-height:1.5}.pending-student{display:flex;align-items:center;gap:7px}.pending-name{padding:2px 8px;background:#f1ecfb;color:#7b52d9;border-radius:999px;font-size:11px}.pending-student small{color:#8a99ad;font-size:11px}.pending-time{color:#536b8c;font-size:12px}
 @media(max-width:800px){.pending-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pending-main{grid-column:1/-1}.pending-row>text:before{content:attr(data-label) '：';color:#96a3b5;font-size:11px}.row-actions{justify-content:flex-end}}
+.audit-modal{width:min(560px,100%)}.audit-list{display:grid;gap:0}.audit-row{padding:12px 0;border-top:1px solid var(--line)}.audit-row:first-child{border-top:0}.audit-head{display:flex;justify-content:space-between;gap:10px;align-items:center}.audit-head strong{font-size:13px}.audit-head small{color:#8a99ad;font-size:11px}.audit-meta{color:#536b8c;font-size:12px;margin-top:4px}.audit-comment{margin:5px 0 0;padding:8px 10px;background:#f7f9fc;border-radius:8px;color:#7c8ba0;font-size:12px;line-height:1.6}
 @media(max-width:1050px){.hero{grid-template-columns:1fr}.category-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two-panel{grid-template-columns:1fr}.record-head,.record-row{grid-template-columns:minmax(180px,1.2fr) minmax(140px,1fr) 70px 90px 85px;gap:6px}}
 @media(max-width:800px){.hero{padding:18px;gap:16px}.score-line strong{font-size:38px}.category-grid{gap:10px}.category-card{padding:14px}.moral-panel,.rule-summary,.records-panel,.rules-panel{padding:16px}.moral-grid{grid-template-columns:1fr}.record-head{display:none}.record-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:15px 4px}.record-main{grid-column:1/-1}.record-row>text:before{content:attr(data-label) '：';color:#96a3b5;font-size:10px}.record-status{justify-items:start}.row-actions{justify-content:flex-end}.form-grid{grid-template-columns:1fr}.form-grid label.full{grid-column:auto}.modal{padding:18px}.overlay{padding:12px}.panel-head{flex-wrap:wrap}.panel-actions-inline{width:100%}.panel-actions-inline button{flex:1}.head-actions{width:100%}.head-actions button{flex:1}}
 </style>
