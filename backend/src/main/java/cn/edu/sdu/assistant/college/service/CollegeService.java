@@ -87,7 +87,8 @@ public class CollegeService {
         List<User> students = users.selectList(Wrappers.<User>lambdaQuery()
                 .eq(User::getRole, "STUDENT")
                 .and(kw != null, w -> w.like(User::getStudentNo, kw).or().like(User::getDisplayName, kw))
-                .eq(collegeId != null, User::getCollegeId, collegeId)
+                .eq(collegeId != null && collegeId > 0, User::getCollegeId, collegeId)
+                .isNull(collegeId != null && collegeId < 0, User::getCollegeId)
                 .orderByAsc(User::getStudentNo)
                 .last("LIMIT 200"));
         Map<Long, College> collegeMap = colleges.selectList(null).stream()

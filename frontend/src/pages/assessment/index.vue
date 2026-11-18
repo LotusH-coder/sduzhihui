@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
 import { assessmentApi, exportAssessment, previewFile, uploadFile } from '../../api'
 import { useUserStore } from '../../stores/user'
-import type { AssessmentAuditItem, AssessmentCategoryRule, AssessmentItemRule, AssessmentOverview, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPendingItem, AssessmentSectionRule } from '../../types/api'
+import type { AssessmentAuditItem, AssessmentCategoryRule, AssessmentItemRule, AssessmentOverview, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPendingItem, AssessmentReviewStats, AssessmentSectionRule, ReviewScopeView, ReviewerOption } from '../../types/api'
 
 interface FlatItem { category: AssessmentCategoryRule; section: AssessmentSectionRule; item: AssessmentItemRule }
 interface RecordFormState {
@@ -50,6 +50,32 @@ const userStore = useUserStore()
 const isReviewer = computed(() => userStore.isReviewer)
 const pendingItems = ref<AssessmentReviewPendingItem[]>([])
 const pendingLoading = ref(false)
+const reviewScope = ref<ReviewScopeView | null>(null)
+const reviewStats = ref<AssessmentReviewStats | null>(null)
+const reviewerOptions = ref<ReviewerOption[]>([])
+const collegeFilter = ref(0)
+const selectedIds = ref<number[]>([])
+const assignOpen = ref(false)
+const assignSaving = ref(false)
+const assignTarget = ref<number | null>(null)
+const assignRemark = ref('')
+const transferOpen = ref(false)
+const transferSaving = ref(false)
+const transferItem = ref<AssessmentReviewPendingItem | null>(null)
+const transferTo = ref<number | null>(null)
+const transferRemark = ref('')
+const filteredPending = computed(() => collegeFilter.value
+  ? pendingItems.value.filter(item => item.collegeId === collegeFilter.value)
+  : pendingItems.value)
+const selectedRecords = computed(() => pendingItems.value.filter(item => selectedIds.value.includes(item.record.id)))
+const assignCandidates = computed(() => {
+  const collegeIds = [...new Set(selectedRecords.value.map(item => item.collegeId).filter((id): id is number => !!id))]
+  return reviewerOptions.value.filter(option => collegeIds.every(id => option.collegeIds.includes(id)))
+})
+const transferCandidates = computed(() => {
+  const collegeId = transferItem.value?.collegeId
+  return reviewerOptions.value.filter(option => !collegeId || option.collegeIds.includes(collegeId))
+})
 const auditOpen = ref(false)
 const auditLoading = ref(false)
 const auditTarget = ref<AssessmentRecord | null>(null)
@@ -131,12 +157,24 @@ async function refresh() {
   } catch (error) { toast(error) } finally { loading.value = false }
   await refreshPending()
 }
-/** 学院审核台：加载全部学生待审核记录 */
+/** 学院审核台：加载负责学院范围内的待审记录、统计与可分配审核员 */
 async function refreshPending() {
-  if (!isReviewer.value) { pendingItems.value = []; return }
+  if (!isReviewer.value) { pendingItems.value = []; reviewScope.value = null; reviewStats.value = null; return }
   pendingLoading.value = true
-  try { pendingItems.value = await assessmentApi.reviewPending(academicYear.value) }
-  catch (error) { pendingItems.value = []; toast(error) }
+  try {
+    const [items, scope, stats, reviewers] = await Promise.all([
+      assessmentApi.reviewPending(academicYear.value),
+      assessmentApi.reviewScope(),
+      assessmentApi.reviewStats(),
+      assessmentApi.reviewReviewers(),
+    ])
+    pendingItems.value = items
+    reviewScope.value = scope
+    reviewStats.value = stats
+    reviewerOptions.value = reviewers
+    selectedIds.value = selectedIds.value.filter(id => items.some(item => item.record.id === id))
+    if (collegeFilter.value && !(scope.colleges || []).some(item => item.id === collegeFilter.value)) collegeFilter.value = 0
+  } catch (error) { pendingItems.value = []; toast(error) }
   finally { pendingLoading.value = false }
 }
 function syncProfile(data: AssessmentOverview) {
@@ -341,6 +379,55 @@ function pendingLabel(item: AssessmentReviewPendingItem) {
   if (!item.studentName && !item.studentNo) return ''
   return item.studentName ? `${item.studentName}（${item.studentNo || '—'}）` : `学号 ${item.studentNo}`
 }
+function assigneeLabel(item: AssessmentReviewPendingItem) {
+  return item.assigneeName || '未分配'
+}
+function toggleSelect(id: number) {
+  selectedIds.value = selectedIds.value.includes(id)
+    ? selectedIds.value.filter(item => item !== id)
+    : [...selectedIds.value, id]
+}
+function allSelected() {
+  return filteredPending.value.length > 0 && filteredPending.value.every(item => selectedIds.value.includes(item.record.id))
+}
+function toggleAll() {
+  const ids = filteredPending.value.map(item => item.record.id)
+  selectedIds.value = allSelected() ? selectedIds.value.filter(id => !ids.includes(id)) : [...new Set([...selectedIds.value, ...ids])]
+}
+function openAssign() {
+  if (!selectedIds.value.length) { toast('请先勾选要分配的待审记录'); return }
+  assignTarget.value = assignCandidates.value[0]?.id ?? null
+  assignRemark.value = ''
+  assignOpen.value = true
+}
+async function submitAssign() {
+  if (!assignTarget.value) { toast('请选择处理人'); return }
+  assignSaving.value = true
+  try {
+    const result = await assessmentApi.assign(selectedIds.value, assignTarget.value, assignRemark.value.trim() || undefined)
+    assignOpen.value = false
+    selectedIds.value = []
+    await refresh()
+    toast(`已分配给 ${result.assigneeName || '处理人'}，共 ${result.assigned} 条`)
+  } catch (error) { toast(error) } finally { assignSaving.value = false }
+}
+function openTransfer(item: AssessmentReviewPendingItem) {
+  transferItem.value = item
+  transferTo.value = transferCandidates.value.find(option => option.id !== item.record.assigneeId)?.id ?? null
+  transferRemark.value = ''
+  transferOpen.value = true
+}
+async function submitTransfer() {
+  if (!transferItem.value) return
+  if (!transferTo.value) { toast('请选择接收审核员'); return }
+  transferSaving.value = true
+  try {
+    await assessmentApi.transfer(transferItem.value.record.id, transferTo.value, transferRemark.value.trim() || undefined)
+    transferOpen.value = false
+    await refresh()
+    toast('已转交，接收人可在自己的待审列表中看到')
+  } catch (error) { toast(error) } finally { transferSaving.value = false }
+}
 async function confirmReview(decision: 'APPROVED' | 'REJECTED') {
   if (!reviewTarget.value) return
   if (decision === 'REJECTED' && !reviewForm.value.comment.trim()) { toast('退回时请填写审核意见'); return }
@@ -409,27 +496,55 @@ onMounted(refresh)
     </view>
   </view>
 
-  <!-- 学院审核台：仅学院审核账号可见，列出全部学生的待审核记录 -->
+  <!-- 学院审核台：仅学院审核账号可见，按负责学院展示待审记录 -->
   <view v-if="isReviewer" class="card review-desk">
     <view class="panel-head">
-      <view><h3>学院审核台</h3><p>查看并处理 {{ academicYear }} 学年全部学生提交的综测记录；退回时必须填写审核意见。</p></view>
-      <text class="small-tag">{{ pendingItems.length }} 条待审</text>
+      <view><h3>学院审核台</h3><p>{{ academicYear }} 学年 · {{ reviewScope?.message || '正在读取负责学院…' }}</p></view>
+      <view class="scope-chips">
+        <text v-for="college in reviewScope?.colleges || []" :key="college.id" class="scope-chip">{{ college.collegeName }}</text>
+        <text v-if="reviewScope && !reviewScope.assigned" class="scope-chip warn">未分配学院</text>
+      </view>
+    </view>
+    <view class="stats-row">
+      <view class="stat"><strong>{{ reviewStats?.pending ?? pendingItems.length }}</strong><small>待审</small></view>
+      <view class="stat"><strong>{{ reviewStats?.assigned ?? 0 }}</strong><small>已分配</small></view>
+      <view class="stat"><strong>{{ reviewStats?.unassigned ?? 0 }}</strong><small>未分配</small></view>
+      <view class="stat"><strong>{{ reviewStats?.reviewerCount ?? 0 }}</strong><small>协作审核员</small></view>
+      <view class="stat-toolbar">
+        <label class="filter">学院
+          <select v-model.number="collegeFilter">
+            <option :value="0">全部负责学院</option>
+            <option v-for="college in reviewScope?.colleges || []" :key="college.id" :value="college.id">{{ college.collegeName }}</option>
+          </select>
+        </label>
+        <button class="ghost assign-button" :disabled="!selectedIds.length" @click="openAssign">批量分配{{ selectedIds.length ? `（${selectedIds.length}）` : '' }}</button>
+      </view>
     </view>
     <view v-if="pendingLoading" class="empty"><p>正在加载待审记录…</p></view>
-    <view v-else-if="!pendingItems.length" class="empty"><strong>暂无待审核记录</strong><p>学生提交后会出现在这里。</p></view>
+    <view v-else-if="!reviewScope?.assigned" class="empty"><strong>尚未分配负责学院</strong><p>请联系管理员在「学院管理」中为你的审核账号分配学院，待审列表将按学院显示。</p></view>
+    <view v-else-if="!filteredPending.length" class="empty"><strong>暂无待审核记录</strong><p>{{ collegeFilter ? '该学院当前没有待审核记录。' : '学生提交后会出现在这里。' }}</p></view>
     <view v-else class="pending-list">
-      <view v-for="item in pendingItems" :key="item.record.id" class="pending-row">
+      <view class="pending-select-bar">
+        <label class="select-all"><input type="checkbox" :checked="allSelected()" @change="toggleAll" /> 全选当前列表</label>
+        <text>已选 {{ selectedIds.length }} 条</text>
+      </view>
+      <view v-for="item in filteredPending" :key="item.record.id" class="pending-row">
+        <input class="row-check" type="checkbox" :checked="selectedIds.includes(item.record.id)" @change="toggleSelect(item.record.id)" />
         <view class="pending-main">
           <view class="pending-student"><text class="pending-name">{{ item.studentName || '学生' }}</text><small>{{ item.studentNo }}</small></view>
           <strong>{{ itemName(item.record.itemCode) }}</strong>
           <small>{{ recordDetail(item.record) || '—' }}</small>
-          <small v-if="item.record.groupKey">{{ item.record.groupKey }}</small>
+          <view class="pending-tags">
+            <text class="pending-tag">{{ item.collegeName || '学院待补充' }}</text>
+            <text class="pending-tag" :class="{ muted: !item.assigneeId }">处理人：{{ assigneeLabel(item) }}</text>
+          </view>
         </view>
         <text data-label="分值" class="record-score">{{ number(item.record.score) }} 分</text>
         <text data-label="提交时间" class="pending-time">{{ item.record.submittedAt ? item.record.submittedAt.replace('T', ' ').slice(0, 16) : '—' }}</text>
         <view class="row-actions">
           <button v-if="item.record.evidenceAttachmentId" class="text-button" @click="viewEvidence(item.record)">材料</button>
           <button class="text-button" @click="openAudit(item.record)">历史</button>
+          <button class="text-button" @click="openTransfer(item)">转交</button>
           <button class="text-button review" @click="openReview(item.record, pendingLabel(item), item.evidenceName || '')">审核</button>
         </view>
       </view>
@@ -629,6 +744,61 @@ onMounted(refresh)
       <view class="modal-actions"><button class="ghost" @click="auditOpen = false">关闭</button></view>
     </view>
   </view>
+  <view v-if="transferOpen" class="overlay" @click.self="transferOpen = false">
+    <view class="modal card assign-modal">
+      <view class="panel-head">
+        <view><h3>转交待审记录</h3><p>{{ transferItem ? pendingLabel(transferItem) : '' }} · {{ transferItem?.collegeName || '学院待补充' }}</p></view>
+        <text class="close" @click="transferOpen = false">×</text>
+      </view>
+      <view class="review-summary">
+        <view class="review-line"><text>申报内容</text><strong>{{ transferItem ? itemName(transferItem.record.itemCode) : '—' }}</strong></view>
+        <view class="review-line"><text>当前处理人</text><strong>{{ transferItem ? assigneeLabel(transferItem) : '—' }}</strong></view>
+      </view>
+      <view class="form-grid">
+        <label class="full">接收审核员
+          <select v-model.number="transferTo">
+            <option :value="null" disabled>请选择</option>
+            <option v-for="option in transferCandidates" :key="option.id" :value="option.id" :disabled="option.id === transferItem?.record.assigneeId">{{ option.displayName }}{{ option.studentNo ? `（${option.studentNo}）` : '' }}</option>
+          </select>
+        </label>
+        <label class="full">转交说明（可选）<textarea v-model="transferRemark" rows="3" placeholder="说明转交原因或需要协助的事项" /></label>
+      </view>
+      <view v-if="!transferCandidates.length" class="error-line">当前没有同学院的其他审核员可接收，请先联系管理员分配负责学院。</view>
+      <view class="review-note">转交只改变任务处理人标记，不改变审核权限；接收人仍需负责该学生所在学院。</view>
+      <view class="modal-actions">
+        <button class="ghost" @click="transferOpen = false">取消</button>
+        <button class="primary" :disabled="transferSaving || !transferCandidates.length" @click="submitTransfer">{{ transferSaving ? '转交中…' : '确认转交' }}</button>
+      </view>
+    </view>
+  </view>
+
+  <view v-if="assignOpen" class="overlay" @click.self="assignOpen = false">
+    <view class="modal card assign-modal">
+      <view class="panel-head">
+        <view><h3>批量分配待审记录</h3><p>已选择 {{ selectedRecords.length }} 条 · 处理人必须负责这些学生所在学院</p></view>
+        <text class="close" @click="assignOpen = false">×</text>
+      </view>
+      <view class="review-summary">
+        <view class="review-line"><text>涉及学院</text><strong>{{ [...new Set(selectedRecords.map(item => item.collegeName || '学院待补充'))].join('、') || '—' }}</strong></view>
+        <view class="review-line"><text>记录编号</text><strong>{{ selectedIds.join('、') }}</strong></view>
+      </view>
+      <view class="form-grid">
+        <label class="full">处理人
+          <select v-model.number="assignTarget">
+            <option :value="null" disabled>请选择</option>
+            <option v-for="option in assignCandidates" :key="option.id" :value="option.id">{{ option.displayName }}{{ option.studentNo ? `（${option.studentNo}）` : '' }}</option>
+          </select>
+        </label>
+        <label class="full">分配说明（可选）<textarea v-model="assignRemark" rows="3" placeholder="例如：按年级分组审核" /></label>
+      </view>
+      <view v-if="!assignCandidates.length" class="error-line">没有审核员同时负责所选记录的全部学院，请调整勾选或先由管理员分配学院。</view>
+      <view class="review-note">批量分配会覆盖这些记录原有的处理人，并在分配日志中留痕；审核权限仍由负责学院决定。</view>
+      <view class="modal-actions">
+        <button class="ghost" @click="assignOpen = false">取消</button>
+        <button class="primary" :disabled="assignSaving || !assignCandidates.length || !assignTarget" @click="submitAssign">{{ assignSaving ? '分配中…' : '确认分配' }}</button>
+      </view>
+    </view>
+  </view>
 </AppShell>
 </template>
 
@@ -649,9 +819,14 @@ button{font-size:14px}.hero-meta{font-size:13px}.hero-main p{font-size:13px}.sma
 .evidence-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.evidence-name{font-size:13px;color:#36506f;word-break:break-all}
 .review-modal{width:min(600px,100%)}.review-summary{display:grid;gap:8px;padding:13px;background:#f7f9fc;border-radius:11px;margin-bottom:13px}.review-line{display:flex;justify-content:space-between;gap:14px;font-size:13px}.review-line text{color:var(--muted);flex-shrink:0}.review-line strong{color:var(--ink);font-weight:600;text-align:right;line-height:1.6}
 .evidence-view{display:flex;align-items:center;gap:8px;justify-content:flex-end;flex-wrap:wrap;min-width:0}
+.scope-chips{display:flex;flex-wrap:wrap;gap:5px;justify-content:flex-end}.scope-chip{padding:3px 9px;background:#f1ecfb;color:#7b52d9;border-radius:999px;font-size:11px;white-space:nowrap}.scope-chip.warn{background:#fdecec;color:#b94141}
+.stats-row{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin-bottom:14px}.stat{min-width:82px;padding:9px 13px;background:#f7f9fc;border-radius:11px;display:grid;gap:2px}.stat strong{font-size:20px;color:var(--ink)}.stat small{font-size:11px;color:var(--muted)}.stat-toolbar{display:flex;align-items:center;gap:8px;margin-left:auto}.filter{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.filter select{height:34px;border:1px solid var(--line);border-radius:9px;background:#fff;padding:0 8px;font-size:12px;color:var(--ink)}.assign-button{padding:8px 12px;font-size:12px}
+.pending-select-bar{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;background:#f7f9fc;border-radius:9px;color:#536b8c;font-size:12px;margin-bottom:4px}.select-all{display:flex;align-items:center;gap:6px;cursor:pointer}.row-check{margin:0;width:15px;height:15px}
+.pending-tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:3px}.pending-tag{padding:2px 7px;background:#eef4fd;color:#1769e0;border-radius:999px;font-size:11px}.pending-tag.muted{background:#f3f5f8;color:#7c8a9e}
+.assign-modal{width:min(600px,100%)}
 .review-note{padding:10px 12px;background:#fff7e6;border-radius:10px;color:#8a7a5a;font-size:12px;line-height:1.7;margin-top:12px}
-.review-desk{margin-top:15px;padding:20px;border-top:3px solid #7b52d9}.pending-list{display:grid;gap:0}.pending-row{display:grid;grid-template-columns:minmax(220px,1.5fr) 80px minmax(130px,auto) auto;gap:10px;align-items:center;padding:13px 12px;border-bottom:1px solid var(--line);font-size:13px}.pending-row:last-child{border-bottom:0}.pending-main{display:grid;gap:3px;min-width:0}.pending-main strong{font-size:14px}.pending-main small{color:#8a99ad;font-size:12px;line-height:1.5}.pending-student{display:flex;align-items:center;gap:7px}.pending-name{padding:2px 8px;background:#f1ecfb;color:#7b52d9;border-radius:999px;font-size:11px}.pending-student small{color:#8a99ad;font-size:11px}.pending-time{color:#536b8c;font-size:12px}
-@media(max-width:800px){.pending-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.pending-main{grid-column:1/-1}.pending-row>text:before{content:attr(data-label) '：';color:#96a3b5;font-size:11px}.row-actions{justify-content:flex-end}}
+.review-desk{margin-top:15px;padding:20px;border-top:3px solid #7b52d9}.pending-list{display:grid;gap:0}.pending-row{display:grid;grid-template-columns:20px minmax(220px,1.5fr) 80px minmax(130px,auto) auto;gap:10px;align-items:center;padding:13px 12px;border-bottom:1px solid var(--line);font-size:13px}.pending-row:last-child{border-bottom:0}.pending-main{display:grid;gap:3px;min-width:0}.pending-main strong{font-size:14px}.pending-main small{color:#8a99ad;font-size:12px;line-height:1.5}.pending-student{display:flex;align-items:center;gap:7px}.pending-name{padding:2px 8px;background:#f1ecfb;color:#7b52d9;border-radius:999px;font-size:11px}.pending-student small{color:#8a99ad;font-size:11px}.pending-time{color:#536b8c;font-size:12px}
+@media(max-width:800px){.pending-row{grid-template-columns:20px minmax(0,1fr);gap:8px}.pending-main{grid-column:2}.pending-row>text{grid-column:2}.pending-row>text:before{content:attr(data-label) '：';color:#96a3b5;font-size:11px}.row-actions{grid-column:2;justify-content:flex-end}}
 .audit-modal{width:min(560px,100%)}.audit-list{display:grid;gap:0}.audit-row{padding:12px 0;border-top:1px solid var(--line)}.audit-row:first-child{border-top:0}.audit-head{display:flex;justify-content:space-between;gap:10px;align-items:center}.audit-head strong{font-size:13px}.audit-head small{color:#8a99ad;font-size:11px}.audit-meta{color:#536b8c;font-size:12px;margin-top:4px}.audit-comment{margin:5px 0 0;padding:8px 10px;background:#f7f9fc;border-radius:8px;color:#7c8ba0;font-size:12px;line-height:1.6}
 @media(max-width:1050px){.hero{grid-template-columns:1fr}.category-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.two-panel{grid-template-columns:1fr}.record-head,.record-row{grid-template-columns:minmax(180px,1.2fr) minmax(140px,1fr) 70px 90px 85px;gap:6px}}
 @media(max-width:800px){.hero{padding:18px;gap:16px}.score-line strong{font-size:38px}.category-grid{gap:10px}.category-card{padding:14px}.moral-panel,.rule-summary,.records-panel,.rules-panel{padding:16px}.moral-grid{grid-template-columns:1fr}.record-head{display:none}.record-row{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;padding:15px 4px}.record-main{grid-column:1/-1}.record-row>text:before{content:attr(data-label) '：';color:#96a3b5;font-size:10px}.record-status{justify-items:start}.row-actions{justify-content:flex-end}.form-grid{grid-template-columns:1fr}.form-grid label.full{grid-column:auto}.modal{padding:18px}.overlay{padding:12px}.panel-head{flex-wrap:wrap}.panel-actions-inline{width:100%}.panel-actions-inline button{flex:1}.head-actions{width:100%}.head-actions button{flex:1}}

@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, AssessmentAuditItem, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
+import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, AssessmentReviewStats, AssessmentAuditItem, ReviewerOption, ReviewScopeView, CollegeView, StudentCollegeView, ReviewerCollegeView, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
 
 export const authApi = {
   login: (studentNo: string, password: string) => request<LoginResult>({ url: '/auth/login', method: 'POST', data: { studentNo, password } }),
@@ -65,6 +65,7 @@ export const importApi = {
   capabilities:()=>request<Record<string,unknown>>({url:'/imports/capabilities',method:'GET'}),
   confirmSchedule:(id:number,data?:Record<string,unknown>)=>request<unknown>({url:`/imports/candidates/${id}/confirm-schedule`,method:'POST',data:data||{}}),
   confirmGrade:(id:number,data?:Record<string,unknown>)=>request<GradeRecord>({url:`/imports/candidates/${id}/confirm-grade`,method:'POST',data:data||{}}),
+  confirmCollege:(id:number,collegeId?:number)=>request<StudentCollegeView>({url:`/imports/candidates/${id}/confirm-college`,method:'POST',data:{collegeId:collegeId??null}}),
 }
 export const informationApi = {
   list:(params:{query?:string;status?:string;category?:string;onlyUnread?:boolean;page?:number;size?:number})=>{
@@ -116,7 +117,24 @@ export const assessmentApi = {
   submitAll:(academicYear:string)=>request<{academicYear:string;submitted:number}>({url:`/assessment/records/submit-all?academicYear=${encodeURIComponent(academicYear)}`,method:'POST'}),
   reviewRecord:(id:number,data:AssessmentReviewPayload)=>request<AssessmentRecord>({url:`/assessment/records/${id}/review`,method:'POST',data}),
   reviewPending:(academicYear:string)=>request<AssessmentReviewPendingItem[]>({url:`/assessment/review/pending?academicYear=${encodeURIComponent(academicYear)}`,method:'GET'}),
+  reviewScope:()=>request<ReviewScopeView>({url:'/assessment/review/scope',method:'GET'}),
+  reviewStats:()=>request<AssessmentReviewStats>({url:'/assessment/review/stats',method:'GET'}),
+  reviewReviewers:()=>request<ReviewerOption[]>({url:'/assessment/review/reviewers',method:'GET'}),
+  transfer:(id:number,toUserId:number,remark?:string)=>request<AssessmentRecord>({url:`/assessment/records/${id}/transfer`,method:'POST',data:{toUserId,remark}}),
+  assign:(recordIds:number[],assigneeId:number,remark?:string)=>request<{assigned:number;assigneeId:number;assigneeName:string}>({url:'/assessment/review/assign',method:'POST',data:{recordIds,assigneeId,remark}}),
   auditHistory:(id:number)=>request<AssessmentAuditItem[]>({url:`/assessment/records/${id}/history`,method:'GET'}),
+}
+export const adminApi = {
+  colleges:(includeDisabled=false)=>request<CollegeView[]>({url:`/admin/colleges?includeDisabled=${includeDisabled}`,method:'GET'}),
+  createCollege:(data:{collegeCode:string;collegeName:string;enabled?:boolean;sortOrder?:number})=>request<CollegeView>({url:'/admin/colleges',method:'POST',data}),
+  updateCollege:(id:number,data:{collegeName:string;enabled:boolean;sortOrder?:number})=>request<CollegeView>({url:`/admin/colleges/${id}`,method:'PUT',data}),
+  students:(params:{keyword?:string;collegeId?:number})=>{
+    const qs=Object.entries(params).filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`${k}=${encodeURIComponent(String(v))}`).join('&')
+    return request<StudentCollegeView[]>({url:`/admin/students${qs?'?'+qs:''}`,method:'GET'})
+  },
+  setStudentCollege:(id:number,collegeId:number|null)=>request<StudentCollegeView>({url:`/admin/students/${id}/college`,method:'PUT',data:{collegeId}}),
+  reviewers:()=>request<ReviewerCollegeView[]>({url:'/admin/reviewers',method:'GET'}),
+  setUserColleges:(id:number,collegeIds:number[])=>request<CollegeView[]>({url:`/admin/users/${id}/colleges`,method:'PUT',data:{collegeIds}}),
 }
 export const knowledgeApi = {
   list:(params:{query?:string;courseId?:number;semester?:string;docType?:string;indexStatus?:string;page?:number;size?:number})=>{

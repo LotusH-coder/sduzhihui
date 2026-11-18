@@ -1,5 +1,5 @@
 export interface ApiResponse<T> { code: number; message: string; data: T; timestamp: string }
-export interface LoginResult { token: string; refreshToken: string; userId: number; studentNo: string; displayName: string; role: 'STUDENT' | 'REVIEWER' }
+export interface LoginResult { token: string; refreshToken: string; userId: number; studentNo: string; displayName: string; role: 'STUDENT' | 'REVIEWER' | 'ADMIN' }
 export interface TodoItem { id: number; title: string; priority: 'HIGH'|'MEDIUM'|'LOW'; status: string; dueAt?: string }
 export interface Course { id:number; courseCode?:string; courseName:string; teacher?:string; semester?:string; credit?:number }
 export interface ExperimentProject { id:number; courseId:number; name:string; description?:string }
@@ -117,12 +117,26 @@ export interface AssessmentRecord {
   id:number; userId:number; academicYear:string; categoryCode:string; sectionCode:string; itemCode:string
   levelCode?:string; lecture:boolean; roleCode?:string; awardCode?:string; teamIndex:number
   quantity?:number; groupKey?:string; score:number; reviewScore?:number
-  status:string; reviewer?:string; reviewComment?:string
+  status:string; reviewer?:string; assigneeId?:number; assignedAt?:string; reviewComment?:string
   submittedAt?:string; reviewedAt?:string
   evidenceAttachmentId?:number; note?:string; createdAt?:string; updatedAt?:string
 }
 export interface AssessmentReviewPayload { decision:'APPROVED'|'REJECTED'; comment?:string; reviewer?:string }
-export interface AssessmentReviewPendingItem { record:AssessmentRecord; studentUserId:number; studentNo?:string; studentName?:string; evidenceName?:string }
+export interface AssessmentReviewPendingItem {
+  record:AssessmentRecord; studentUserId:number; studentNo?:string; studentName?:string
+  collegeId?:number; collegeName?:string; assigneeId?:number; assigneeName?:string; evidenceName?:string
+}
+export interface AssessmentReviewStats {
+  pending:number; assigned:number; unassigned:number; reviewerCount:number; colleges:CollegePendingStat[]
+}
+export interface CollegePendingStat { collegeId:number; collegeName:string; pending:number; assigned:number; unassigned:number }
+export interface ReviewerOption { id:number; studentNo?:string; displayName:string; collegeIds:number[] }
+
+// ===== 学院管理 =====
+export interface CollegeView { id:number; collegeCode:string; collegeName:string; enabled:boolean; sortOrder:number }
+export interface ReviewScopeView { colleges:CollegeView[]; assigned:boolean; message:string }
+export interface StudentCollegeView { id:number; studentNo:string; displayName:string; collegeId?:number; collegeName?:string; createdAt?:string }
+export interface ReviewerCollegeView { id:number; studentNo:string; displayName:string; colleges:CollegeView[] }
 export interface AssessmentAuditItem {
   id:number; fromStatus:string; toStatus:string; comment?:string; operatorName?:string; createdAt:string
 }

@@ -22,7 +22,7 @@ function safeJson(value:string){try{return JSON.parse(value)}catch{return {text:
 async function confirm(row:CandidateRow){try{if(row.candidateType==='GRADE'){await importApi.confirmGrade(row.id,row.parsed);row.status='CONFIRMED';uni.showToast({title:'已写入成绩单',icon:'none'})}else{await importApi.confirmSchedule(row.id,row.parsed);row.status='CONFIRMED';uni.showToast({title:'已加入统一课表',icon:'none'})}}catch(e){uni.showToast({title:e instanceof Error?e.message:'确认失败',icon:'none'})}}
 const statusText=(s:string)=>({PENDING:'待确认',CONFIRMED:'已确认',NEEDS_REVIEW:'需补充',NEEDS_OCR:'待配置识别'}[s]||s)
 const batchStatusText=(s:string)=>({ANALYZING:'解析中',PENDING_CONFIRMATION:'待确认',OCR_NOT_CONFIGURED:'待配置识别',UNSUPPORTED_TYPE:'类型未开放',FAILED:'解析失败'}[s]||s)
-const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDULE:'课程表',ASSESSMENT:'综测活动记录表',GRADE:'成绩表'}[t||'']||'')
+const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDULE:'课程表',ASSESSMENT:'综测活动记录表',GRADE:'成绩表',STUDENT_ROSTER:'学生名单'}[t||'']||'')
 </script>
 
 <template>
@@ -52,6 +52,7 @@ const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDUL
   <template v-else-if="result">
     <view class="result-head card"><view><text class="eyebrow">IMPORT BATCH</text><h2>{{result.batch.fileName}}</h2><p>{{detectedLabel(result.batch.detectedType)||'未识别表格类型'}} · {{result.batch.totalRows}} 条记录 · {{result.batch.validRows}} 条可确认 · 状态 {{batchStatusText(result.batch.status)}}</p></view><view class="batch-count"><strong>{{rows.filter(r=>r.status==='CONFIRMED').length}}</strong><span>已确认</span></view></view>
     <view v-if="result.batch.status==='UNSUPPORTED_TYPE'" class="ocr-warning"><strong>{{detectedLabel(result.batch.detectedType)}}暂未开放导入</strong><text>{{result.batch.errorMessage}}</text></view>
+    <view v-if="result.batch.detectedType==='STUDENT_ROSTER'" class="ocr-warning"><strong>学生名单请到「学院管理」确认</strong><text>学生名单导入仅管理员可确认；未知学院需在学院管理页逐行选择后再写入，不会自动创建学院。</text></view>
     <view v-if="result.batch.status==='OCR_NOT_CONFIGURED'" class="ocr-warning"><strong>图片已安全保存，但本机 OCR 尚未配置。</strong><text>设置后端环境变量 TESSERACT_COMMAND 后即可自动识别中文和英文。</text></view>
     <view v-if="rows.length" class="candidate-panel card"><view class="panel-tools"><view><h3>待确认记录</h3><p>可以修正识别字段，再写入统一课表或成绩单。</p></view><input v-model="query" placeholder="搜索课程、教师或地点"/></view>
       <view class="candidate" v-for="row in filtered" :key="row.id">

@@ -11,6 +11,7 @@
     { "path": "pages/assistant/index", "style": { "navigationStyle": "custom" } }
     ,{ "path": "pages/import/index", "style": { "navigationStyle": "custom" } }
     ,{ "path": "pages/notifications/index", "style": { "navigationStyle": "custom" } }
+    ,{ "path": "pages/admin/index", "style": { "navigationStyle": "custom" } }
   ],
   "globalStyle": { "backgroundColor": "#f4f7fb", "navigationBarTextStyle": "black" }
 }

@@ -5,10 +5,11 @@ export const useUserStore = defineStore('user', {
   state: () => ({
     token: uni.getStorageSync('access_token') as string || '',
     displayName: uni.getStorageSync('display_name') as string || '',
-    role: (uni.getStorageSync('role') as 'STUDENT' | 'REVIEWER') || 'STUDENT',
+    role: (uni.getStorageSync('role') as 'STUDENT' | 'REVIEWER' | 'ADMIN') || 'STUDENT',
   }),
   getters: {
     isReviewer: (state) => state.role === 'REVIEWER',
+    isAdmin: (state) => state.role === 'ADMIN',
   },
   actions: {
     async login(studentNo: string, password: string) {
