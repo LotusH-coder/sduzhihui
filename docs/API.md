@@ -4,7 +4,7 @@
 
 统一响应：`{ "code": 0, "message": "success", "data": {}, "timestamp": "..." }`。业务错误使用非零 `code`。除登录、刷新令牌、退出和 AI 配置状态外，接口统一使用 `Authorization: Bearer <JWT>`，服务端从令牌识别用户并隔离数据。
 
-用户角色：`STUDENT`（学生，默认）与 `REVIEWER`（学院审核），存于 `sys_user.role` 并写入 JWT 声明；登录响应返回 `refreshToken`（轮换式刷新令牌，服务端仅存 SHA-256 摘要）。
+用户角色：`STUDENT`（学生，默认）、`REVIEWER`（学院审核）与 `ADMIN`（管理员），存于 `sys_user.role` 并写入 JWT 声明；登录响应返回 `refreshToken`（轮换式刷新令牌，服务端仅存 SHA-256 摘要）。
 
 | 方法 | 路径 | 说明 | 状态 |
 | --- | --- | --- | --- |
@@ -77,7 +77,24 @@
 | GET/PUT | `/assessment/profile` | 学年档案：体测是否达标、德育扣分/互评/教师评议 | 已实现 |
 | GET/POST | `/assessment/records` | 查询/创建本人综测记录 | 已实现 |
 | PUT/DELETE | `/assessment/records/{id}` | 编辑/删除本人综测记录 | 已实现 |
-| GET | `/assessment/records/{id}/history` | 提交/审核历史留痕（操作人、前后状态、意见、时间），本人与学院审核账号可查看 | 已实现 |
+| GET | `/assessment/records/{id}/history` | 提交/审核历史留痕（操作人、前后状态、意见、时间），本人与负责该学院的审核账号可查看 | 已实现 |
+| POST | `/assessment/records/{id}/submit` | 提交单条本人综测记录进入学院审核 | 已实现 |
+| POST | `/assessment/records/submit-all` | 批量提交当前学年本人可提交记录 | 已实现 |
+| POST | `/assessment/records/{id}/review` | 学院审核：通过/退回，仅负责该学生学院的 REVIEWER 可操作 | 已实现 |
+| GET | `/assessment/review/pending` | 学院审核台待审列表，仅返回负责学院学生的记录，含 `collegeId/collegeName/assigneeId/assigneeName` | 已实现 |
+| GET | `/assessment/review/scope` | 当前审核账号负责的学院、是否已分配与提示文案 | 已实现 |
+| GET | `/assessment/review/stats` | 待审统计：总数、已分配、未分配、协作审核员数与各学院分布 | 已实现 |
+| GET | `/assessment/review/reviewers` | 可转交/分配的审核员（与当前账号至少共同负责一个学院） | 已实现 |
+| POST | `/assessment/records/{id}/transfer` | 转交一条待审记录给同学院审核员，写分配日志 | 已实现 |
+| POST | `/assessment/review/assign` | 批量分配待审记录给处理人，写分配日志 | 已实现 |
+| GET | `/admin/colleges` | 学院字典，参数 `includeDisabled`；仅 ADMIN | 已实现 |
+| POST | `/admin/colleges` | 新增学院（编码唯一，创建后不可改）；仅 ADMIN | 已实现 |
+| PUT | `/admin/colleges/{id}` | 修改学院名称、启停与排序；仅 ADMIN | 已实现 |
+| GET | `/admin/students` | 学生列表，参数 `keyword/collegeId`（`collegeId=-1` 表示未设置学院）；仅 ADMIN | 已实现 |
+| PUT | `/admin/students/{id}/college` | 设置/清除学生学院；仅 ADMIN | 已实现 |
+| GET | `/admin/reviewers` | 审核员及其负责学院；仅 ADMIN | 已实现 |
+| GET/PUT | `/admin/users/{id}/colleges` | 查询/全量设置审核员负责学院；仅 ADMIN | 已实现 |
+| POST | `/imports/candidates/{id}/confirm-college` | 确认学生名单候选的学院归属，写回学生账号；仅 ADMIN | 已实现 |
 
 ## 学业中心约定
 
@@ -99,8 +116,17 @@
 - 德育=记实 70 分-扣分+同学互评（≤10）+教师评议（≤20），总分限定 0–100；≥90 优秀、≥80 良好、≥60 合格、<60 不合格。
 - 综合评价成绩=学业水平（学业中心学分加权平均分）×90%+素质能力×10%；学业成绩未录入时总分为空，前端显示“待录入”，不猜测换算口径。
 - 记录状态流转：`DRAFT`（草稿，不计入汇总）→ `PENDING`（已提交，待学院审核）→ `APPROVED`（学院通过）/ `REJECTED`（学院退回，必须填写意见，可修改后重新提交）；`CONFIRMED` 作为兼容的历史已确认状态。删除采用逻辑删除。
-- 审核权限：`POST /assessment/records/{id}/review` 与 `GET /assessment/review/pending`（学院审核台，跨学生列出全部待审记录，含学生学号/姓名与证明材料文件名 `evidenceName`）仅限 `REVIEWER` 角色账号调用，学生账号调用返回业务错误；审核人默认取当前审核账号的显示名。审核员可经 `GET /files/{id}/download` 直接下载待审记录的证明材料。开发环境演示账号：学生 `2024000000`、学院审核 `8888000000`（密码均为 `Sdu@2026`）。
-- 审核留痕：每次提交与审核都会写入 `audit_record`（业务类型 `ASSESSMENT_RECORD`），记录操作人、前后状态、审核意见与时间；`GET /assessment/records/{id}/history` 返回按时间排序的历史，学生只能查看自己的记录，`REVIEWER` 可查看全部。
+- 审核权限：`POST /assessment/records/{id}/review`、`GET /assessment/review/pending`（学院审核台）与审核历史仅限 `REVIEWER` 角色账号调用，且学生必须归属审核员负责的学院；未分配学院的审核员待审列表为空并在 `review/scope` 返回提示。学生账号调用返回业务错误；审核人默认取当前审核账号的显示名。审核员可经 `GET /files/{id}/download` 直接下载待审记录的证明材料。开发环境演示账号：学生 `2024000000`、学院审核 `8888000000`、管理员 `9999000000`（密码均为 `Sdu@2026`）。
+- 审核留痕：每次提交与审核都会写入 `audit_record`（业务类型 `ASSESSMENT_RECORD`），记录操作人、前后状态、审核意见与时间；`GET /assessment/records/{id}/history` 返回按时间排序的历史，学生只能查看自己的记录，`REVIEWER` 只能查看负责学院学生的记录。
+
+## 学院维度与审核分工约定
+
+- 学院字典表 `college` 仅内置「软件学院」（编码 `SOFTWARE`）；其余学院暂不开放，由管理员按需新增。编码创建后不可修改，停用的学院不能再分配给学生或审核员。
+- 学生学院存于 `sys_user.college_id`，可由管理员手工设置，或通过学生名单导入后逐条确认；未设置学院的学生在审核台标记「学院待补充」，不会被任何审核员看到。
+- 审核员与学院为多对多（`sys_user_college`），一个审核员可负责多个学院；待审范围统一按「学生学院 ∈ 审核员负责学院」过滤，审核、历史、转交、批量分配复用同一校验。
+- 分配与转交只改变任务处理人 `assessment_record.assignee_id`，不锁定审核权限；处理人必须负责该学生学院。每次分配/转交写入 `assessment_assignment_log`（来源、目标、操作人、备注）。
+- 学生重新提交（含退回后重提）会清空处理人、审核人与审核意见，避免沿用上一轮分工。
+- 学院管理接口（`/admin/**`）仅 `ADMIN` 可调用；学生名单导入同样仅限管理员，未知学院不会自动创建。
 
 ## 知识库约定
 
@@ -122,8 +148,9 @@
 
 ## 导入批次约定
 
-- `analyze` 会写入 `detectedType`：`COURSE_SCHEDULE`（课程表）、`LAB_SCHEDULE`（实验安排表）、`ASSESSMENT`（综测记录表）、`GRADE`（成绩表）。
+- `analyze` 会写入 `detectedType`：`COURSE_SCHEDULE`（课程表）、`LAB_SCHEDULE`（实验安排表）、`ASSESSMENT`（综测记录表）、`GRADE`（成绩表）、`STUDENT_ROSTER`（学生名单）。
 - 课程表/实验安排表/成绩表会生成可确认记录（`candidateType` 分别为 `COURSE_SCHEDULE`、`LAB_SCHEDULE`、`GRADE`）；成绩表只保留原始分数与原始绩点，是否通过由用户确认，不根据分数推断。综测记录表仍返回 `UNSUPPORTED_TYPE` 和 `errorMessage`，不写入任何候选记录，避免产生错误数据。
+- 学生名单（表头含「学号」「姓名」，可选「学院」）仅管理员可导入，候选类型为 `STUDENT_ROSTER`，逐行状态为 `PENDING`（学院已匹配）、`NEEDS_COLLEGE`（学院未知需选择）、`STUDENT_NOT_FOUND`（学号无对应学生账号）或 `INVALID`；确认前不写库，未知学院不会自动创建。
 - PDF 与图片生成 `TEXT` 候选，只保存识别文本，不自动写入课表。
 - 表头识别支持两种课表：长表（每行一条安排）与网格表（表头星期一到星期日、左侧节次）。网格表会按单元格自动识别课程、教师、地点、周次，并在合并单元格处只生成一条候选；节次未标注具体时间时状态为 `NEEDS_REVIEW`，需在确认前补齐。
 

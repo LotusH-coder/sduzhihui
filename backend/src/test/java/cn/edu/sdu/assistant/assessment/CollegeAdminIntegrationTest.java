@@ -82,6 +82,13 @@ class CollegeAdminIntegrationTest {
     }
 
     @Test
+    void 学生不能读取管理端学院列表() {
+        UserContext.set(studentId, "STUDENT");
+        BusinessException error = assertThrows(BusinessException.class, () -> service.adminViews(true));
+        assertTrue(error.getMessage().contains("管理员"));
+    }
+
+    @Test
     void 管理员可以新增与修改学院() {
         CollegeView created = service.create(new CollegeRequest("CS", "计算机学院", true, 20));
         assertEquals("CS", created.collegeCode());

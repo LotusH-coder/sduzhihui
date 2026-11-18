@@ -31,7 +31,7 @@ public class AdminCollegeController {
 
     @GetMapping("/colleges")
     public ApiResponse<List<CollegeView>> list(@RequestParam(defaultValue = "false") boolean includeDisabled) {
-        return ApiResponse.ok(colleges.views(includeDisabled));
+        return ApiResponse.ok(colleges.adminViews(includeDisabled));
     }
 
     @PostMapping("/colleges")
@@ -64,7 +64,7 @@ public class AdminCollegeController {
 
     @GetMapping("/users/{id}/colleges")
     public ApiResponse<List<CollegeView>> userColleges(@PathVariable Long id) {
-        return ApiResponse.ok(colleges.collegesOfReviewer(id).stream().map(CollegeView::of).toList());
+        return ApiResponse.ok(colleges.adminCollegesOfUser(id));
     }
 
     @PutMapping("/users/{id}/colleges")

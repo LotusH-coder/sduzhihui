@@ -51,6 +51,18 @@ public class CollegeService {
         return list(includeDisabled).stream().map(CollegeView::of).toList();
     }
 
+    /** 管理端学院列表：仅管理员可读取未启用学院 */
+    public List<CollegeView> adminViews(boolean includeDisabled) {
+        UserContext.requireAdmin();
+        return views(includeDisabled);
+    }
+
+    /** 管理端查看某审核员负责学院：仅管理员 */
+    public List<CollegeView> adminCollegesOfUser(Long userId) {
+        UserContext.requireAdmin();
+        return collegesOfReviewer(userId).stream().map(CollegeView::of).toList();
+    }
+
     @Transactional
     public CollegeView create(CollegeRequest request) {
         UserContext.requireAdmin();
