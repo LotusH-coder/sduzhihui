@@ -54,7 +54,6 @@ public class ReminderPushService {
         List<CalendarEvent> candidates = events.selectList(Wrappers.<CalendarEvent>lambdaQuery()
                 .isNotNull(CalendarEvent::getRemindMinutes)
                 .ge(CalendarEvent::getStartAt, earliest)
-                .le(CalendarEvent::getStartAt, now.plus(CATCH_UP_WINDOW))
                 .isNull(CalendarEvent::getReminderSentAt)
                 .orderByAsc(CalendarEvent::getStartAt));
         for (CalendarEvent event : candidates) {
