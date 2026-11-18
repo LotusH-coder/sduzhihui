@@ -1,6 +1,7 @@
 package cn.edu.sdu.assistant.assessment.service;
 
 import cn.edu.sdu.assistant.academic.service.AcademicService;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentAssignRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentAuditView;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentCalculation;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentOverview;
@@ -8,10 +9,16 @@ import cn.edu.sdu.assistant.assessment.dto.AssessmentProfileRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentRecordRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewPendingItem;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewRequest;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewStats;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentRuleView;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentTransferRequest;
+import cn.edu.sdu.assistant.assessment.dto.CollegePendingStat;
+import cn.edu.sdu.assistant.assessment.dto.ReviewerOption;
+import cn.edu.sdu.assistant.assessment.entity.AssessmentAssignmentLog;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentProfile;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentRecord;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentRuleSet;
+import cn.edu.sdu.assistant.assessment.mapper.AssessmentAssignmentLogMapper;
 import cn.edu.sdu.assistant.assessment.mapper.AssessmentProfileMapper;
 import cn.edu.sdu.assistant.assessment.mapper.AssessmentRecordMapper;
 import cn.edu.sdu.assistant.assessment.mapper.AssessmentRuleSetMapper;
@@ -72,6 +79,7 @@ public class AssessmentService {
     private final AssessmentProfileMapper profiles;
     private final AssessmentRecordMapper records;
     private final AuditRecordMapper audits;
+    private final AssessmentAssignmentLogMapper assignmentLogs;
     private final AcademicService academicService;
     private final FileAttachmentMapper attachments;
     private final UserMapper users;
@@ -179,7 +187,7 @@ public class AssessmentService {
         if (!editable(record)) throw new BusinessException("该记录已在审核流程中，无需重复提交");
         String before = normalizeStatus(record.getStatus());
         markSubmitted(record);
-        records.updateById(record);
+        persistSubmitted(record);
         audit(record, before, "PENDING", null);
         return record;
     }
@@ -196,7 +204,7 @@ public class AssessmentService {
         for (AssessmentRecord record : pending) {
             String before = normalizeStatus(record.getStatus());
             markSubmitted(record);
-            records.updateById(record);
+            persistSubmitted(record);
             audit(record, before, "PENDING", null);
         }
         Map<String, Object> out = new LinkedHashMap<>();
@@ -297,6 +305,11 @@ public class AssessmentService {
         Map<Long, String> evidenceNames = evidenceNames(pending);
         Map<Long, String> collegeNames = scopeColleges.stream()
                 .collect(Collectors.toMap(College::getId, College::getCollegeName));
+        List<Long> assigneeIds = pending.stream().map(AssessmentRecord::getAssigneeId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        Map<Long, String> assigneeNames = assigneeIds.isEmpty() ? Map.of()
+                : users.selectBatchIds(assigneeIds).stream().collect(Collectors.toMap(User::getId,
+                        user -> user.getDisplayName() == null ? "未知用户" : user.getDisplayName(), (a, b) -> a));
         return pending.stream().map(record -> {
             User student = userMap.get(record.getUserId());
             Long collegeId = student == null ? null : student.getCollegeId();
@@ -304,9 +317,175 @@ public class AssessmentService {
                     student == null ? null : student.getStudentNo(),
                     student == null ? null : student.getDisplayName(),
                     collegeId, collegeId == null ? null : collegeNames.get(collegeId),
+                    record.getAssigneeId(),
+                    record.getAssigneeId() == null ? null : assigneeNames.get(record.getAssigneeId()),
                     record.getEvidenceAttachmentId() == null ? null
                             : evidenceNames.get(record.getEvidenceAttachmentId()));
         }).toList();
+    }
+
+    /** 转交一条待审记录：目标审核员必须负责该学生所在学院 */
+    @Transactional
+    public AssessmentRecord transfer(Long id, AssessmentTransferRequest request) {
+        UserContext.requireReviewer();
+        if (request.toUserId() == null) throw new BusinessException("请选择接收审核员");
+        AssessmentRecord record = records.selectById(id);
+        if (record == null) throw new BusinessException("综测记录不存在");
+        requireStudentInScope(record.getUserId(), "转交");
+        requirePending(record);
+        Long currentUserId = UserContext.requireUserId();
+        if (currentUserId.equals(request.toUserId())) throw new BusinessException("不能转交给自己");
+        User target = requireReviewerCovering(request.toUserId(), record.getUserId());
+        if (request.toUserId().equals(record.getAssigneeId())) {
+            throw new BusinessException("该记录已由" + target.getDisplayName() + "处理，无需重复转交");
+        }
+        Long previous = record.getAssigneeId();
+        saveAssignee(record, request.toUserId());
+        assignmentLog(record.getId(), "TRANSFER", previous, request.toUserId(),
+                currentUserId, trim(request.remark()));
+        return record;
+    }
+
+    /** 批量分配待审记录：所有记录都必须在当前审核范围内，且处理人负责对应学院 */
+    @Transactional
+    public Map<String, Object> assign(AssessmentAssignRequest request) {
+        UserContext.requireReviewer();
+        Long operatorId = UserContext.requireUserId();
+        List<Long> ids = request.recordIds().stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) throw new BusinessException("请选择要分配的待审记录");
+        List<AssessmentRecord> found = records.selectBatchIds(ids);
+        if (found.size() != ids.size()) throw new BusinessException("部分记录不存在");
+        for (AssessmentRecord record : found) {
+            requireStudentInScope(record.getUserId(), "分配");
+            requirePending(record);
+        }
+        User target = requireReviewerCovering(request.assigneeId(), null);
+        List<Long> targetColleges = collegeService.collegeIdsOfUser(target.getId());
+        for (AssessmentRecord record : found) {
+            College college = collegeService.collegeOfStudent(record.getUserId());
+            if (college == null || !targetColleges.contains(college.getId())) {
+                throw new BusinessException("处理人未负责学生所在学院，无法分配");
+            }
+        }
+        for (AssessmentRecord record : found) {
+            Long previous = record.getAssigneeId();
+            saveAssignee(record, target.getId());
+            assignmentLog(record.getId(), "ASSIGN", previous, target.getId(), operatorId, trim(request.remark()));
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("assigned", found.size());
+        out.put("assigneeId", target.getId());
+        out.put("assigneeName", target.getDisplayName());
+        return out;
+    }
+
+    /** 审核台统计：按负责学院统计待审、已分配与未分配数量 */
+    public AssessmentReviewStats reviewStats() {
+        UserContext.requireReviewer();
+        List<College> scopeColleges = collegeService.collegesOfReviewer(UserContext.requireUserId());
+        if (scopeColleges.isEmpty()) {
+            return new AssessmentReviewStats(0, 0, 0, 0, List.of());
+        }
+        List<Long> collegeIds = scopeColleges.stream().map(College::getId).toList();
+        Map<Long, Long> studentCollege = users.selectList(Wrappers.<User>lambdaQuery()
+                        .eq(User::getRole, "STUDENT")
+                        .in(User::getCollegeId, collegeIds))
+                .stream().collect(Collectors.toMap(User::getId, User::getCollegeId, (a, b) -> a));
+        if (studentCollege.isEmpty()) {
+            return new AssessmentReviewStats(0, 0, 0, reviewersInScope().size(),
+                    scopeColleges.stream().map(college -> new CollegePendingStat(college.getId(),
+                            college.getCollegeName(), 0, 0, 0)).toList());
+        }
+        List<AssessmentRecord> pending = records.selectList(Wrappers.<AssessmentRecord>lambdaQuery()
+                .eq(AssessmentRecord::getStatus, "PENDING")
+                .in(AssessmentRecord::getUserId, studentCollege.keySet()));
+        Map<Long, int[]> byCollege = new LinkedHashMap<>();
+        scopeColleges.forEach(college -> byCollege.put(college.getId(), new int[3]));
+        for (AssessmentRecord record : pending) {
+            Long collegeId = studentCollege.get(record.getUserId());
+            int[] counters = byCollege.get(collegeId);
+            if (counters == null) continue;
+            counters[0]++;
+            if (record.getAssigneeId() == null) counters[2]++;
+            else counters[1]++;
+        }
+        List<CollegePendingStat> stats = scopeColleges.stream()
+                .map(college -> {
+                    int[] counters = byCollege.get(college.getId());
+                    return new CollegePendingStat(college.getId(), college.getCollegeName(),
+                            counters[0], counters[1], counters[2]);
+                }).toList();
+        int assigned = pending.stream().filter(record -> record.getAssigneeId() != null).toList().size();
+        return new AssessmentReviewStats(pending.size(), assigned, pending.size() - assigned,
+                reviewersInScope().size(), stats);
+    }
+
+    /** 可转交/分配的审核员：与当前账号至少共同负责一个学院 */
+    public List<ReviewerOption> reviewReviewers() {
+        UserContext.requireReviewer();
+        List<Long> scope = collegeService.collegeIdsOfUser(UserContext.requireUserId());
+        if (scope.isEmpty()) return List.of();
+        List<User> reviewers = users.selectList(Wrappers.<User>lambdaQuery()
+                .eq(User::getRole, "REVIEWER")
+                .orderByAsc(User::getStudentNo));
+        List<ReviewerOption> options = new ArrayList<>();
+        for (User reviewer : reviewers) {
+            List<Long> colleges = collegeService.collegeIdsOfUser(reviewer.getId());
+            if (colleges.stream().noneMatch(scope::contains)) continue;
+            options.add(new ReviewerOption(reviewer.getId(), reviewer.getStudentNo(),
+                    reviewer.getDisplayName(), colleges));
+        }
+        return options;
+    }
+
+    /** 当前范围内共同负责的审核员数量 */
+    private List<User> reviewersInScope() {
+        List<Long> scope = collegeService.collegeIdsOfUser(UserContext.requireUserId());
+        if (scope.isEmpty()) return List.of();
+        return users.selectList(Wrappers.<User>lambdaQuery().eq(User::getRole, "REVIEWER"))
+                .stream().filter(user -> collegeService.collegeIdsOfUser(user.getId()).stream()
+                        .anyMatch(scope::contains)).toList();
+    }
+
+    private void requirePending(AssessmentRecord record) {
+        if (!"PENDING".equals(record.getStatus())) {
+            throw new BusinessException("只有待审核的记录才能分配或转交");
+        }
+    }
+
+    private User requireReviewerCovering(Long userId, Long studentUserId) {
+        User reviewer = users.selectById(userId);
+        if (reviewer == null || !"REVIEWER".equals(reviewer.getRole())) {
+            throw new BusinessException("处理人必须是学院审核账号");
+        }
+        if (studentUserId != null) {
+            College college = collegeService.collegeOfStudent(studentUserId);
+            if (college == null || !collegeService.collegeIdsOfUser(userId).contains(college.getId())) {
+                throw new BusinessException("目标审核员未负责该学生所在学院");
+            }
+        }
+        return reviewer;
+    }
+
+    private void saveAssignee(AssessmentRecord record, Long assigneeId) {
+        LocalDateTime now = LocalDateTime.now();
+        record.setAssigneeId(assigneeId);
+        record.setAssignedAt(assigneeId == null ? null : now);
+        record.setUpdatedAt(now);
+        records.updateById(record);
+    }
+
+    private void assignmentLog(Long recordId, String action, Long fromUserId, Long toUserId,
+                               Long operatorId, String remark) {
+        AssessmentAssignmentLog log = new AssessmentAssignmentLog();
+        log.setRecordId(recordId);
+        log.setAction(action);
+        log.setFromUserId(fromUserId);
+        log.setToUserId(toUserId);
+        log.setOperatorId(operatorId);
+        log.setRemark(remark);
+        log.setCreatedAt(LocalDateTime.now());
+        assignmentLogs.insert(log);
     }
 
     /** 当前审核账号的学院范围：未分配学院时前端展示提示 */
@@ -440,7 +619,23 @@ public class AssessmentService {
         record.setReviewer(null);
         record.setReviewComment(null);
         record.setReviewedAt(null);
+        record.setAssigneeId(null);
+        record.setAssignedAt(null);
         record.setUpdatedAt(now);
+    }
+
+    /** 提交时需显式清空审核人与处理人：updateById 默认忽略 null 字段 */
+    private void persistSubmitted(AssessmentRecord record) {
+        records.update(null, Wrappers.<AssessmentRecord>lambdaUpdate()
+                .eq(AssessmentRecord::getId, record.getId())
+                .set(AssessmentRecord::getStatus, record.getStatus())
+                .set(AssessmentRecord::getSubmittedAt, record.getSubmittedAt())
+                .set(AssessmentRecord::getReviewer, null)
+                .set(AssessmentRecord::getReviewComment, null)
+                .set(AssessmentRecord::getReviewedAt, null)
+                .set(AssessmentRecord::getAssigneeId, null)
+                .set(AssessmentRecord::getAssignedAt, null)
+                .set(AssessmentRecord::getUpdatedAt, record.getUpdatedAt()));
     }
 
     private boolean editable(AssessmentRecord record) {

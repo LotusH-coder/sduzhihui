@@ -1,12 +1,16 @@
 package cn.edu.sdu.assistant.assessment.controller;
 
+import cn.edu.sdu.assistant.assessment.dto.AssessmentAssignRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentAuditView;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentOverview;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentProfileRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentRecordRequest;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewPendingItem;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewRequest;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentReviewStats;
 import cn.edu.sdu.assistant.assessment.dto.AssessmentRuleView;
+import cn.edu.sdu.assistant.assessment.dto.AssessmentTransferRequest;
+import cn.edu.sdu.assistant.assessment.dto.ReviewerOption;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentProfile;
 import cn.edu.sdu.assistant.assessment.entity.AssessmentRecord;
 import cn.edu.sdu.assistant.assessment.service.AssessmentService;
@@ -113,6 +117,31 @@ public class AssessmentController {
     @GetMapping("/review/scope")
     public ApiResponse<ReviewScopeView> reviewScope() {
         return ApiResponse.ok(service.reviewScope());
+    }
+
+    /** 学院审核台：待审数量统计（按负责学院） */
+    @GetMapping("/review/stats")
+    public ApiResponse<AssessmentReviewStats> reviewStats() {
+        return ApiResponse.ok(service.reviewStats());
+    }
+
+    /** 可转交/分配的审核员列表 */
+    @GetMapping("/review/reviewers")
+    public ApiResponse<List<ReviewerOption>> reviewReviewers() {
+        return ApiResponse.ok(service.reviewReviewers());
+    }
+
+    /** 转交一条待审记录 */
+    @PostMapping("/records/{id}/transfer")
+    public ApiResponse<AssessmentRecord> transfer(@PathVariable Long id,
+                                                  @Valid @RequestBody AssessmentTransferRequest request) {
+        return ApiResponse.ok(service.transfer(id, request));
+    }
+
+    /** 批量分配待审记录 */
+    @PostMapping("/review/assign")
+    public ApiResponse<Map<String, Object>> assign(@Valid @RequestBody AssessmentAssignRequest request) {
+        return ApiResponse.ok(service.assign(request));
     }
 
     /** 综测记录的提交与审核历史：本人或学院审核账号可查看 */

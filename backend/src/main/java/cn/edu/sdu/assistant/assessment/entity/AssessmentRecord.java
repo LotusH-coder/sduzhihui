@@ -32,6 +32,9 @@ public class AssessmentRecord {
     private BigDecimal reviewScore;
     private String status;
     private String reviewer;
+    /** 审核任务处理人：仅作分工标记，不锁定审核权限 */
+    private Long assigneeId;
+    private LocalDateTime assignedAt;
     private String reviewComment;
     private LocalDateTime submittedAt;
     private LocalDateTime reviewedAt;
