@@ -8,6 +8,8 @@ public final class UserContext {
     private UserContext() {}
     public static void set(Long userId, String role) { USER_ID.set(userId); ROLE.set(role); }
     public static Long requireUserId() { Long id = USER_ID.get(); if (id == null) throw new UnauthorizedException("请先登录"); return id; }
+    /** 当前用户 id，未登录时返回 null；供审计字段等可选场景使用 */
+    public static Long userIdOrNull() { return USER_ID.get(); }
     /** 当前登录角色：STUDENT 学生 / REVIEWER 学院审核 */
     public static String requireRole() { requireUserId(); String role = ROLE.get(); return role == null ? "STUDENT" : role; }
     /** 仅学院审核账号可通过，其余角色给出业务错误提示 */
