@@ -129,8 +129,11 @@ public final class GridScheduleParser {
         }
 
         String status = courseName.isBlank() || weekday == 0 || start.isBlank() ? "NEEDS_REVIEW" : "PENDING";
+        String weekType = WeekTypeParser.parse(weeks);
+        // 隔周无法判断时让用户确认
+        if ("UNKNOWN".equals(weekType)) status = "NEEDS_REVIEW";
         CourseScheduleCandidate candidate = new CourseScheduleCandidate(semester, weekday, start, end,
-                location, courseName, classNames, weeks, teacher,
+                location, courseName, classNames, weeks, weekType, teacher,
                 "LAB_SCHEDULE".equals(tableType) ? "LAB_CLASS" : "COURSE", content);
 
         Map<String, String> raw = new LinkedHashMap<>();

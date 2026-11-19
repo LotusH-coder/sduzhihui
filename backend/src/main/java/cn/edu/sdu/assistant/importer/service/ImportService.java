@@ -351,7 +351,9 @@ public class ImportService {
             schedule.setStartTime(start);
             schedule.setEndTime(end);
             schedule.setWeeks(weeks);
-            schedule.setWeekType("ALL");
+            String weekType = data.weekType() == null || data.weekType().isBlank() ? "ALL" : data.weekType();
+            if ("UNKNOWN".equals(weekType)) weekType = "ALL"; // 隔周无法判断时默认每周，由人工调整
+            schedule.setWeekType(weekType);
             schedule.setScheduleType(scheduleType);
             schedule.setLocation(data.location());
             schedules.insert(schedule);

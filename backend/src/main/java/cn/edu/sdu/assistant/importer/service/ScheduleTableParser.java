@@ -110,8 +110,9 @@ public final class ScheduleTableParser {
         String teachers = teacher.isBlank()
                 ? (weekIndex >= 0 && weekIndex + 1 < parts.size() ? String.join(",", parts.subList(weekIndex + 1, parts.size())) : "")
                 : teacher.trim();
+        String weekType = WeekTypeParser.parse(weeks);
         return new CourseScheduleCandidate(semester, weekday(weekdayText), start, end, location.trim(), courseName,
-                classNames, weeks, teachers, "LAB_SCHEDULE".equals(tableType) ? "LAB_CLASS" : "COURSE", content);
+                classNames, weeks, weekType, teachers, "LAB_SCHEDULE".equals(tableType) ? "LAB_CLASS" : "COURSE", content);
     }
 
     public static String parseSemester(String title) {
