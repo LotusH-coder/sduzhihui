@@ -3,6 +3,7 @@ package cn.edu.sdu.assistant.reminder.service;
 import cn.edu.sdu.assistant.calendar.entity.CalendarEvent;
 import cn.edu.sdu.assistant.calendar.mapper.CalendarEventMapper;
 import cn.edu.sdu.assistant.information.service.NotificationService;
+import cn.edu.sdu.assistant.reminder.channel.ExternalPushOrchestrator;
 import cn.edu.sdu.assistant.task.entity.TodoTask;
 import cn.edu.sdu.assistant.task.mapper.TodoTaskMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
@@ -30,6 +31,7 @@ public class ReminderPushService {
     private final TodoTaskMapper todos;
     private final CalendarEventMapper events;
     private final NotificationService notifications;
+    private final ExternalPushOrchestrator external;
 
     /** 推送当前已到点的提醒，返回本次生成的站内通知数量 */
     @Transactional
@@ -46,8 +48,10 @@ public class ReminderPushService {
                 .orderByAsc(TodoTask::getRemindAt));
         for (TodoTask todo : dueTodos) {
             if (!claimTodo(todo.getId(), now)) continue;
-            notifications.push(todo.getUserId(), "REMINDER", "待办提醒：" + todo.getTitle(),
-                    todoBody(todo), "TODO", todo.getId());
+            String title = "待办提醒：" + todo.getTitle();
+            String body = todoBody(todo);
+            notifications.push(todo.getUserId(), "REMINDER", title, body, "TODO", todo.getId());
+            external.push(todo.getUserId(), title, body);
             pushed++;
         }
 
@@ -62,8 +66,10 @@ public class ReminderPushService {
             LocalDateTime remindAt = event.getStartAt().minusMinutes(event.getRemindMinutes());
             if (remindAt.isAfter(now) || remindAt.isBefore(earliest)) continue;
             if (!claimEvent(event.getId(), now)) continue;
-            notifications.push(event.getUserId(), "REMINDER", "日程提醒：" + event.getTitle(),
-                    eventBody(event), "CALENDAR", event.getId());
+            String title = "日程提醒：" + event.getTitle();
+            String body = eventBody(event);
+            notifications.push(event.getUserId(), "REMINDER", title, body, "CALENDAR", event.getId());
+            external.push(event.getUserId(), title, body);
             pushed++;
         }
         return pushed;
