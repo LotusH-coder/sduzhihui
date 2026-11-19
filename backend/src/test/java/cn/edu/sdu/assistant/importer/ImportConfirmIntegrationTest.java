@@ -1,7 +1,9 @@
 package cn.edu.sdu.assistant.importer;
 
+import cn.edu.sdu.assistant.academic.dto.AcademicOverview;
 import cn.edu.sdu.assistant.academic.entity.GradeRecord;
 import cn.edu.sdu.assistant.academic.mapper.GradeRecordMapper;
+import cn.edu.sdu.assistant.academic.service.AcademicService;
 import cn.edu.sdu.assistant.common.exception.BusinessException;
 import cn.edu.sdu.assistant.common.security.UserContext;
 import cn.edu.sdu.assistant.course.entity.Course;
@@ -74,6 +76,8 @@ class ImportConfirmIntegrationTest {
     private GradeRecordMapper grades;
     @Autowired
     private UserMapper users;
+    @Autowired
+    private AcademicService academic;
 
     private static final Long ATTACHMENT_ID = 987654321L;
 
@@ -285,5 +289,94 @@ class ImportConfirmIntegrationTest {
         assertNotNull(actual);
         assertEquals(0, actual.compareTo(new BigDecimal(expected)),
                 "期望 " + expected + "，实际 " + actual);
+    }
+
+    // ===================== 以下为完整链路扩展测试 =====================
+
+    @Test
+    void 确认课表候选时weekType单周双周正确写入() throws Exception {
+        DataImportCandidate candidate = insertCandidate(batch, "COURSE_SCHEDULE", "{}");
+
+        // 使用 12 参数构造器显式指定 weekType=ODD（单周）
+        CourseScheduleCandidate oddEdit = new CourseScheduleCandidate(
+                "2025-2026-1", 2, "10:00", "11:40", "理综楼202",
+                "高等数学", "数学2024级", "1-15周", "ODD", "李老师",
+                "COURSE", null);
+
+        CourseSchedule schedule = service.confirmSchedule(candidate.getId(), oddEdit);
+
+        assertNotNull(schedule.getId());
+        assertEquals("ODD", schedule.getWeekType());
+        assertEquals(2, schedule.getWeekday());
+        assertEquals("高等数学", courses.selectById(schedule.getCourseId()).getCourseName());
+    }
+
+    @Test
+    void 确认课表候选weekTypeUNKNOWN时默认ALL() throws Exception {
+        DataImportCandidate candidate = insertCandidate(batch, "COURSE_SCHEDULE", "{}");
+
+        // weekType=UNKNOWN，confirm 时应转为 ALL
+        CourseScheduleCandidate unknownEdit = new CourseScheduleCandidate(
+                "2025-2026-1", 3, "14:00", "15:40", "实验楼A301",
+                "大学物理实验", "物理2024级", "1-16周", "UNKNOWN", "王老师",
+                "LAB_SCHEDULE", null);
+
+        CourseSchedule schedule = service.confirmSchedule(candidate.getId(), unknownEdit);
+
+        assertEquals("ALL", schedule.getWeekType());
+        assertEquals("LAB_SCHEDULE", schedule.getScheduleType());
+    }
+
+    @Test
+    void 确认成绩后通过AcademicService查询overview和grades完整链路() throws Exception {
+        // 先确认两条成绩
+        DataImportCandidate c1 = insertCandidate(batch, "GRADE", "{}");
+        DataImportCandidate c2 = insertCandidate(batch, "GRADE", "{}");
+        service.confirmGrade(c1.getId(), new GradeCandidate(
+                "CS101", "数据结构", "2025-2026-1",
+                new BigDecimal("3"), new BigDecimal("88"), new BigDecimal("3.5"), true, true));
+        service.confirmGrade(c2.getId(), new GradeCandidate(
+                "MA101", "高等数学", "2025-2026-1",
+                new BigDecimal("4"), new BigDecimal("92"), new BigDecimal("4.0"), true, true));
+
+        // 通过 AcademicService 查询完整链路
+        java.util.List<GradeRecord> gradeList = academic.grades();
+        assertNotNull(gradeList);
+        assertEquals(2, gradeList.size());
+
+        AcademicOverview overview = academic.overview();
+        assertNotNull(overview);
+        // 已获得学分 = 3 + 4 = 7
+        assertNotNull(overview.earnedCredits());
+        assertDecimalEquals("7", overview.earnedCredits());
+        // 加权绩点应在合理范围内
+        assertNotNull(overview.weightedGradePoint());
+        assertTrue(overview.weightedGradePoint().compareTo(BigDecimal.ZERO) > 0);
+    }
+
+    @Test
+    void 两个用户各自确认的数据互相隔离不可见() throws Exception {
+        // 用户 A 确认一条课表和一条成绩
+        DataImportCandidate aScheduleCand = insertCandidate(batch, "COURSE_SCHEDULE", "{}");
+        service.confirmSchedule(aScheduleCand.getId(), scheduleEdit("2025-2026-1"));
+
+        DataImportCandidate aGradeCand = insertCandidate(batch, "GRADE", "{}");
+        service.confirmGrade(aGradeCand.getId(), gradeEdit());
+
+        // 切换到用户 B
+        Long userB = insertUser("STUDENT");
+        UserContext.set(userB, "STUDENT");
+
+        // 用户 B 的课程和成绩应该都是空的
+        assertEquals(0L, courses.selectCount(Wrappers.<Course>lambdaQuery()
+                .eq(Course::getUserId, userB)).longValue());
+        assertEquals(0L, grades.selectCount(Wrappers.<GradeRecord>lambdaQuery()
+                .eq(GradeRecord::getUserId, userB)).longValue());
+        assertEquals(0L, academic.grades().size());
+
+        // 用户 B 确认他人候选应被拒绝
+        BusinessException denied = assertThrows(BusinessException.class,
+                () -> service.confirmSchedule(aScheduleCand.getId(), scheduleEdit("2025-2026-1")));
+        assertTrue(denied.getMessage().contains("导入记录不存在"));
     }
 }
