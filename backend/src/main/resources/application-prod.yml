@@ -1,0 +1,58 @@
+# 生产环境配置：关闭演示账号、强制安全检查、外部提醒渠道占位。
+# 激活方式：docker-compose 中加 SPRING_PROFILES_ACTIVE=prod，或 java -Dspring.profiles.active=prod -jar app.jar
+# 敏感配置（JWT_SECRET、AI_API_KEY、邮件/推送密钥、数据库密码）必须通过环境变量注入，禁止写死。
+
+app:
+  bootstrap-demo-user: false   # 生产必须关闭，避免演示账号泄露
+  reminder:
+    push-enabled: true
+    email:
+      enabled: false            # 接入真实 SMTP 后改为 true
+      smtp-host: ${REMINDER_EMAIL_HOST:}
+      smtp-port: ${REMINDER_EMAIL_PORT:0}
+      username: ${REMINDER_EMAIL_USER:}
+      password: ${REMINDER_EMAIL_PASS:}
+    mobile:
+      enabled: false            # 接入真实厂商推送后改为 true
+      vendor: ${REMINDER_MOBILE_VENDOR:}   # 如 XIAOMI / HUAWEI / APPLE
+      app-key: ${REMINDER_MOBILE_APPKEY:}
+      app-secret: ${REMINDER_MOBILE_APPSECRET:}
+
+spring:
+  datasource:
+    url: ${DB_URL}              # 必须覆盖
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  flyway:
+    enabled: true
+    baseline-on-migrate: false
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+
+logging:
+  level:
+    root: INFO
+    cn.edu.sdu.assistant: INFO
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+
+jwt:
+  secret: ${JWT_SECRET}         # 必须覆盖，至少 32 字节随机值
+  ttl-seconds: 86400            # 24h
+
+ai:
+  base-url: ${AI_BASE_URL:https://api.deepseek.com}
+  api-key: ${AI_API_KEY:}
+  model: ${AI_MODEL:deepseek-chat}
+
+# 监控告警占位：接入 Prometheus / Grafana / Loki 后在此挂载 actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
