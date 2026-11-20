@@ -83,4 +83,65 @@ class ScheduleTableParserTest {
         Row row = sheet.createRow(index);
         for (int i = 0; i < values.length; i++) row.createCell(i).setCellValue(values[i]);
     }
+
+    @Test
+    void 长表星期列带时段后缀也能识别weekday() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("课程");
+            row(sheet, 0, "星期", "时间", "课程名称", "教师", "周次");
+            row(sheet, 1, "周一上午", "08:00-09:40", "高等数学", "李明", "1-16周");
+            row(sheet, 2, "星期三下午", "14:00-15:40", "线性代数", "王芳", "1-16周");
+
+            ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
+
+            assertNotNull(result);
+            assertEquals(2, result.rows().size());
+            assertEquals(1, result.rows().get(0).candidate().weekday());
+            assertEquals(3, result.rows().get(1).candidate().weekday());
+        }
+    }
+
+    @Test
+    void 长表星期列带括号备注也能识别weekday() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("课程");
+            row(sheet, 0, "星期", "时间", "课程名称", "教师", "周次");
+            row(sheet, 1, "周二(实验)", "10:00-11:40", "大学物理实验", "张三", "1-16周");
+
+            ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
+
+            assertNotNull(result);
+            assertEquals(2, result.rows().getFirst().candidate().weekday());
+        }
+    }
+
+    @Test
+    void 长表星期列英文也能识别weekday() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("课程");
+            row(sheet, 0, "星期", "时间", "课程名称", "教师", "周次");
+            row(sheet, 1, "Monday", "08:00-09:40", "高等数学", "李明", "1-16周");
+            row(sheet, 2, "Fri", "14:00-15:40", "大学英语", "王芳", "1-16周");
+
+            ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
+
+            assertNotNull(result);
+            assertEquals(1, result.rows().get(0).candidate().weekday());
+            assertEquals(5, result.rows().get(1).candidate().weekday());
+        }
+    }
+
+    @Test
+    void 长表星期列空白字符换行也能识别weekday() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("课程");
+            row(sheet, 0, "星期", "时间", "课程名称", "教师", "周次");
+            row(sheet, 1, " 星期四\n上午 ", "08:00-09:40", "高等数学", "李明", "1-16周");
+
+            ScheduleTableParser.SheetResult result = ScheduleTableParser.detect(sheet, formatter);
+
+            assertNotNull(result);
+            assertEquals(4, result.rows().getFirst().candidate().weekday());
+        }
+    }
 }

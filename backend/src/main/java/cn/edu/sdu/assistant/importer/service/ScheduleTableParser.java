@@ -121,16 +121,45 @@ public final class ScheduleTableParser {
         return m.find() ? m.group(1) + "-" + m.group(2) + "-" + ("一".equals(m.group(3)) || "1".equals(m.group(3)) ? "1" : "2") : "";
     }
 
+    /**
+     * 识别星期几，返回 1-7，未识别返回 0。
+     * 兼容写法：
+     *  - 中文：星期一/周一/一/1、星期天/周日/日/天/7
+     *  - 时段后缀：周一上午、周二下午、Wednesday Morning
+     *  - 括号备注：周一(上午)、周二[实验]
+     *  - 英文：Monday/Mon/Tuesday/Tue 等（大小写不敏感）
+     *  - 任意空白字符（空格、换行、tab）
+     */
     static int weekday(String text) {
-        String value = text.replace(" ", "").replace("星期", "").replace("周", "");
-        return switch (value) {
-            case "一", "1" -> 1;
-            case "二", "2" -> 2;
-            case "三", "3" -> 3;
-            case "四", "4" -> 4;
-            case "五", "5" -> 5;
-            case "六", "6" -> 6;
-            case "日", "天", "7" -> 7;
+        if (text == null || text.isBlank()) return 0;
+        // 1) 去掉括号备注（圆括号/方括号，含中英文）
+        String value = text.replaceAll("[\\(（\\[【][^\\)）\\]】]*[\\)）\\]】]", "");
+        // 2) 去掉所有空白字符（含换行、tab）
+        value = value.replaceAll("\\s+", "");
+        // 3) 去掉时段后缀词（中英文）
+        value = value.replaceAll("(?i)(上午|下午|晚上|早上|早晨|夜晚|Morning|Afternoon|Evening|AM|PM)", "");
+        // 4) 去掉"星期""周"前缀
+        value = value.replace("星期", "").replace("周", "");
+        // 5) 中文/数字识别
+        switch (value) {
+            case "一", "1": return 1;
+            case "二", "2": return 2;
+            case "三", "3": return 3;
+            case "四", "4": return 4;
+            case "五", "5": return 5;
+            case "六", "6": return 6;
+            case "日", "天", "7": return 7;
+            default: break;
+        }
+        // 6) 英文识别（大小写不敏感）
+        return switch (value.toLowerCase(Locale.ROOT)) {
+            case "monday", "mon" -> 1;
+            case "tuesday", "tue", "tues" -> 2;
+            case "wednesday", "wed" -> 3;
+            case "thursday", "thu", "thur", "thurs" -> 4;
+            case "friday", "fri" -> 5;
+            case "saturday", "sat" -> 6;
+            case "sunday", "sun" -> 7;
             default -> 0;
         };
     }

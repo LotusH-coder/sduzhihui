@@ -204,4 +204,46 @@ class GridScheduleParserTest {
         assertEquals("李明", c.teachers());
         assertEquals("软件工程2024级1班", c.classNames());
     }
+
+    @Test
+    void 网格表头带时段后缀也能识别() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("学生课表");
+            Row header = sheet.createRow(0);
+            String[] headers = {"节次", "周一上午", "周一下午", "周二上午", "周三上午"};
+            for (int i = 0; i < headers.length; i++) header.createCell(i).setCellValue(headers[i]);
+            Row row = sheet.createRow(1);
+            row.createCell(0).setCellValue("第1节\n08:00-08:50");
+            row.createCell(1).setCellValue("大学物理\n李明\n知新楼203\n1-16周");
+            row.createCell(3).setCellValue("线性代数\n王芳\n知新楼305\n1-16周");
+
+            ScheduleTableParser.SheetResult result = GridScheduleParser.detect(sheet, formatter);
+
+            assertNotNull(result);
+            assertEquals(2, result.rows().size());
+            assertEquals(1, result.rows().get(0).candidate().weekday());
+            assertEquals(2, result.rows().get(1).candidate().weekday());
+        }
+    }
+
+    @Test
+    void 网格表头英文也能识别() throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("学生课表");
+            Row header = sheet.createRow(0);
+            String[] headers = {"节次", "Monday", "Tuesday", "Wed", "Thu", "Fri"};
+            for (int i = 0; i < headers.length; i++) header.createCell(i).setCellValue(headers[i]);
+            Row row = sheet.createRow(1);
+            row.createCell(0).setCellValue("第1节\n08:00-08:50");
+            row.createCell(1).setCellValue("大学物理\n李明\n知新楼203\n1-16周");
+            row.createCell(5).setCellValue("大学英语\n王芳\n知新楼305\n1-16周");
+
+            ScheduleTableParser.SheetResult result = GridScheduleParser.detect(sheet, formatter);
+
+            assertNotNull(result);
+            assertEquals(2, result.rows().size());
+            assertEquals(1, result.rows().get(0).candidate().weekday());
+            assertEquals(5, result.rows().get(1).candidate().weekday());
+        }
+    }
 }
