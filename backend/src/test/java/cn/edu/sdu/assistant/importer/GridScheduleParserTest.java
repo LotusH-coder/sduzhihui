@@ -129,4 +129,79 @@ class GridScheduleParserTest {
         String[] headers = {"节次", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"};
         for (int i = 0; i < headers.length; i++) header.createCell(i).setCellValue(headers[i]);
     }
+
+    /** 构造单课程单元格并返回解析出的 candidate，便于多教师场景复用。 */
+    private CourseScheduleCandidate parseSingleCell(String cellContent) throws Exception {
+        try (Workbook workbook = new XSSFWorkbook()) {
+            Sheet sheet = workbook.createSheet("学生课表");
+            writeHeader(sheet, 0);
+            Row row = sheet.createRow(1);
+            row.createCell(0).setCellValue("第1节\n08:00-08:50");
+            row.createCell(1).setCellValue(cellContent);
+
+            ScheduleTableParser.SheetResult result = GridScheduleParser.detect(sheet, formatter);
+            assertNotNull(result);
+            assertEquals(1, result.rows().size());
+            return result.rows().getFirst().candidate();
+        }
+    }
+
+    @Test
+    void 多行独立教师会按英文逗号合并() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明\n王芳\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳", c.teachers());
+        assertEquals("大学物理", c.courseName());
+    }
+
+    @Test
+    void 单行顿号分隔多教师合并() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明、王芳\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳", c.teachers());
+    }
+
+    @Test
+    void 单行中英文逗号分隔多教师合并() throws Exception {
+        CourseScheduleCandidate english = parseSingleCell("大学物理\n李明,王芳\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳", english.teachers());
+
+        CourseScheduleCandidate chinese = parseSingleCell("大学物理\n李明，王芳\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳", chinese.teachers());
+    }
+
+    @Test
+    void 单行斜杠分隔多教师合并() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明/王芳\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳", c.teachers());
+    }
+
+    @Test
+    void 三位及以上教师也按顺序合并() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明、王芳、张三\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳,张三", c.teachers());
+    }
+
+    @Test
+    void 多行与单行分隔混合场景按顺序合并() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明,王芳\n张三\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明,王芳,张三", c.teachers());
+    }
+
+    @Test
+    void 单教师行为保持不变() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明", c.teachers());
+    }
+
+    @Test
+    void 含老师教授后缀的多教师也能合并() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n张老师、李老师\n中心校区知新楼B座203\n1-16周");
+        assertEquals("张老师,李老师", c.teachers());
+    }
+
+    @Test
+    void 班级行不会被误认为教师() throws Exception {
+        CourseScheduleCandidate c = parseSingleCell("大学物理\n李明\n软件工程2024级1班\n中心校区知新楼B座203\n1-16周");
+        assertEquals("李明", c.teachers());
+        assertEquals("软件工程2024级1班", c.classNames());
+    }
 }

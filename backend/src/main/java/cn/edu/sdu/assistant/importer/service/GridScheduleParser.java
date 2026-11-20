@@ -116,17 +116,23 @@ public final class GridScheduleParser {
         }
 
         String courseName = remaining.isEmpty() ? "" : remaining.removeFirst();
-        String teacher = "";
+        // 多教师场景：单元格内可能多个教师各占一行，也可能一行内用顿号/逗号/斜杠等分隔
+        // 统一收集到列表后按英文逗号拼接，与长表解析保持一致的存储约定
+        List<String> teacherList = new ArrayList<>();
         String classNames = "";
         for (String line : remaining) {
-            if (teacher.isBlank() && looksLikeTeacher(line)) { teacher = line; continue; }
+            if (looksLikeTeacherLine(line)) {
+                teacherList.addAll(splitTeachers(line));
+                continue;
+            }
             if (classNames.isBlank() && (line.contains("班") || line.contains("级") || line.contains("专业"))) {
                 classNames = line;
                 continue;
             }
-            if (teacher.isBlank()) teacher = line;
+            if (teacherList.isEmpty()) teacherList.add(line.trim());
             else classNames = classNames.isBlank() ? line : classNames + "," + line;
         }
+        String teacher = String.join(",", teacherList);
 
         String status = courseName.isBlank() || weekday == 0 || start.isBlank() ? "NEEDS_REVIEW" : "PENDING";
         String weekType = WeekTypeParser.parse(weeks);
@@ -158,6 +164,27 @@ public final class GridScheduleParser {
 
     private static boolean looksLikeTeacher(String line) {
         return TEACHER_NAME.matcher(line).matches() || line.contains("老师") || line.contains("教授");
+    }
+
+    /**
+     * 判断整行是否为教师行：支持单教师与多教师分隔写法。
+     * 单段沿用 looksLikeTeacher（2-4 字中文名 / 含"老师""教授"）；
+     * 多段要求每段都是 2-4 字纯中文名，避免把"高等数学,线性代数"这类课程名误判为教师。
+     */
+    private static boolean looksLikeTeacherLine(String line) {
+        List<String> parts = splitTeachers(line);
+        if (parts.isEmpty()) return false;
+        if (parts.size() == 1) return looksLikeTeacher(parts.getFirst());
+        return parts.stream().allMatch(part -> TEACHER_NAME.matcher(part).matches());
+    }
+
+    /** 按常见分隔符（顿号/中英文逗号/斜杠/分号/空白）拆分教师姓名，过滤空段。 */
+    private static List<String> splitTeachers(String line) {
+        if (line == null || line.isBlank()) return List.of();
+        return Arrays.stream(line.split("[、，,/\\\\;；\\s]+"))
+                .map(String::trim)
+                .filter(part -> !part.isEmpty())
+                .toList();
     }
 
     private static String pad(String value) {
