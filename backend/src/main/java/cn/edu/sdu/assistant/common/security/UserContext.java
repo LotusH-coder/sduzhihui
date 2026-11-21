@@ -20,5 +20,12 @@ public final class UserContext {
     public static void requireAdmin() {
         if (!"ADMIN".equals(requireRole())) throw new BusinessException("该操作仅限管理员");
     }
+    /** 学院审核或管理员可通过，用于综测审核相关操作 */
+    public static void requireReviewerOrAdmin() {
+        String role = requireRole();
+        if (!"REVIEWER".equals(role) && !"ADMIN".equals(role)) {
+            throw new BusinessException("该操作仅限学院审核或管理员");
+        }
+    }
     public static void clear() { USER_ID.remove(); ROLE.remove(); }
 }

@@ -34,6 +34,7 @@ public class AuthService {
     public LoginResponse login(LoginRequest request) {
         User user = userMapper.selectOne(Wrappers.<User>lambdaQuery().eq(User::getStudentNo, request.studentNo()).last("LIMIT 1"));
         if (user == null || !encoder.matches(request.password(), user.getPasswordHash())) throw new BusinessException("学号或密码错误");
+        requireActive(user);
         return buildSession(user);
     }
 
@@ -43,6 +44,7 @@ public class AuthService {
         RefreshToken stored = findValidToken(request.refreshToken());
         User user = userMapper.selectById(stored.getUserId());
         if (user == null) throw new BusinessException("账号不存在，请重新登录");
+        requireActive(user);
         stored.setRevoked(true);
         refreshTokens.updateById(stored);
         return buildSession(user);
@@ -58,6 +60,11 @@ public class AuthService {
             stored.setRevoked(true);
             refreshTokens.updateById(stored);
         }
+    }
+
+    /** 停用账号禁止登录与刷新令牌；历史数据状态为空时视为可用 */
+    private void requireActive(User user) {
+        if ("DISABLED".equals(user.getStatus())) throw new BusinessException("账号已停用，请联系管理员");
     }
 
     private LoginResponse buildSession(User user) {

@@ -213,10 +213,10 @@ public class AssessmentService {
         return out;
     }
 
-    /** 学院审核节点：仅学院审核账号可操作，审核对象为学生提交的记录；退回必须填写意见 */
+    /** 审核节点：学院审核按负责学院，管理员可审核全校 */
     @Transactional
     public AssessmentRecord reviewRecord(Long id, AssessmentReviewRequest request) {
-        UserContext.requireReviewer();
+        UserContext.requireReviewerOrAdmin();
         AssessmentRecord record = records.selectById(id);
         if (record == null) {
             throw new BusinessException("综测记录不存在");
@@ -244,13 +244,13 @@ public class AssessmentService {
         return record;
     }
 
-    /** 查看某条综测记录的提交/审核历史：本人可看，学院审核账号可看全部 */
+    /** 查看某条综测记录的提交/审核历史：本人、学院审核或管理员可看 */
     public List<AssessmentAuditView> history(Long recordId) {
         AssessmentRecord record = records.selectById(recordId);
         if (record == null) throw new BusinessException("综测记录不存在");
         Long userId = UserContext.requireUserId();
         if (!userId.equals(record.getUserId())) {
-            UserContext.requireReviewer();
+            UserContext.requireReviewerOrAdmin();
             requireStudentInScope(record.getUserId(), "查看该学生的审核历史");
         }
         List<AuditRecord> logs = audits.selectList(Wrappers.<AuditRecord>lambdaQuery()
@@ -283,17 +283,30 @@ public class AssessmentService {
         return status == null || status.isBlank() ? "DRAFT" : status;
     }
 
-    /** 学院审核台：仅返回当前审核账号负责学院下属学生的待审记录 */
+    /** 综测审核台：学院审核按负责学院返回，管理员返回全校待审记录 */
     public List<AssessmentReviewPendingItem> reviewPendingRecords(String academicYear) {
-        UserContext.requireReviewer();
+        UserContext.requireReviewerOrAdmin();
         String year = normalizeYear(academicYear);
-        List<College> scopeColleges = collegeService.collegesOfReviewer(UserContext.requireUserId());
-        if (scopeColleges.isEmpty()) return List.of();
-        List<Long> collegeIds = scopeColleges.stream().map(College::getId).toList();
-        List<Long> studentIds = users.selectList(Wrappers.<User>lambdaQuery()
-                        .eq(User::getRole, "STUDENT")
-                        .in(User::getCollegeId, collegeIds))
-                .stream().map(User::getId).toList();
+        boolean admin = "ADMIN".equals(UserContext.requireRole());
+        List<Long> studentIds;
+        Map<Long, String> collegeNames;
+        if (admin) {
+            studentIds = users.selectList(Wrappers.<User>lambdaQuery()
+                            .eq(User::getRole, "STUDENT"))
+                    .stream().map(User::getId).toList();
+            collegeNames = collegeService.list(true).stream()
+                    .collect(Collectors.toMap(College::getId, College::getCollegeName));
+        } else {
+            List<College> scopeColleges = collegeService.collegesOfReviewer(UserContext.requireUserId());
+            if (scopeColleges.isEmpty()) return List.of();
+            List<Long> collegeIds = scopeColleges.stream().map(College::getId).toList();
+            studentIds = users.selectList(Wrappers.<User>lambdaQuery()
+                            .eq(User::getRole, "STUDENT")
+                            .in(User::getCollegeId, collegeIds))
+                    .stream().map(User::getId).toList();
+            collegeNames = scopeColleges.stream()
+                    .collect(Collectors.toMap(College::getId, College::getCollegeName));
+        }
         if (studentIds.isEmpty()) return List.of();
         List<AssessmentRecord> pending = records.selectList(Wrappers.<AssessmentRecord>lambdaQuery()
                 .eq(AssessmentRecord::getAcademicYear, year)
@@ -303,8 +316,6 @@ public class AssessmentService {
                 .orderByAsc(AssessmentRecord::getId));
         Map<Long, User> userMap = studentMap(pending);
         Map<Long, String> evidenceNames = evidenceNames(pending);
-        Map<Long, String> collegeNames = scopeColleges.stream()
-                .collect(Collectors.toMap(College::getId, College::getCollegeName));
         List<Long> assigneeIds = pending.stream().map(AssessmentRecord::getAssigneeId)
                 .filter(java.util.Objects::nonNull).distinct().toList();
         Map<Long, String> assigneeNames = assigneeIds.isEmpty() ? Map.of()
@@ -493,8 +504,9 @@ public class AssessmentService {
         return collegeService.scope();
     }
 
-    /** 校验待审学生是否属于当前审核账号负责的学院，越权与无学院均拒绝 */
+    /** 校验待审学生是否属于当前审核账号负责的学院，越权与无学院均拒绝；管理员不限学院 */
     private void requireStudentInScope(Long studentUserId, String action) {
+        if ("ADMIN".equals(UserContext.requireRole())) return;
         List<Long> scope = collegeService.collegeIdsOfUser(UserContext.requireUserId());
         if (scope.isEmpty()) {
             throw new BusinessException("当前审核账号尚未分配负责学院，无法" + action + "，请联系管理员");
