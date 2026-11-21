@@ -9,7 +9,7 @@ const baseItems = [
   ['dashboard','首页','⌂'], ['information','信息','◫'], ['calendar','日程','□'], ['experiment','实验','◇'],
   ['academic','学业','▤'], ['assessment','综测','☆'], ['knowledge','资料','▥'], ['assistant','AI','✦'],
 ]
-const items = computed(() => user.isAdmin ? [...baseItems, ['admin','系统管理','⚙']] : baseItems)
+const items = computed(() => user.isAdmin ? [['admin','系统管理','⚙']] : baseItems)
 function go(key: string) { uni.redirectTo({ url: `/pages/${key}/index` }) }
 function openNotifications() {
   if (props.active === 'notifications') return
@@ -41,8 +41,8 @@ function signOut() {
     <main class="main"><header class="topbar"><view><text class="mobile-brand">山大助手</text></view><view class="top-actions"><view class="bell" @click="openNotifications"><text class="bell-icon">✉</text><text v-if="unread" class="bell-count">{{ unread > 99 ? '99+' : unread }}</text></view><view class="status-dot"></view><text>开发环境</text><text v-if="user.displayName" class="user-name">{{ user.displayName }}</text><text class="role-badge" :class="{ reviewer: user.isReviewer, admin: user.isAdmin }">{{ user.isAdmin ? '管理员' : (user.isReviewer ? '学院审核' : '学生') }}</text><view class="avatar">{{ user.displayName ? user.displayName.slice(0, 1) : '同' }}</view><text class="signout" @click="signOut">退出</text></view></header>
       <view class="content"><view class="page-heading"><view><text class="eyebrow">SDU PERSONAL ASSISTANT —</text><h1 class="title">{{ title }}</h1><p class="subtitle">{{ subtitle }}</p></view><slot name="actions" /></view><slot /></view>
     </main>
-    <nav class="bottom-nav"><view v-for="item in items.slice(0,5)" :key="item[0]" :class="{ active: active===item[0] }" @click="go(item[0])"><text>{{ item[2] }}</text><small>{{ item[1] }}</small></view></nav>
-    <view class="ai-fab" @click="go('assistant')">✦</view>
+    <nav v-if="!user.isAdmin" class="bottom-nav"><view v-for="item in items.slice(0,5)" :key="item[0]" :class="{ active: active===item[0] }" @click="go(item[0])"><text>{{ item[2] }}</text><small>{{ item[1] }}</small></view></nav>
+    <view v-if="!user.isAdmin" class="ai-fab" @click="go('assistant')">✦</view>
   </view>
 </template>
 
@@ -54,7 +54,7 @@ function signOut() {
   position: fixed; inset: 0 auto 0 0; width: 232px;
   padding: 28px 18px;
   background-image:
-    linear-gradient(180deg, rgba(8, 28, 68, .42) 0%, rgba(7, 24, 60, .58) 52%, rgba(5, 17, 44, .82) 100%),
+    linear-gradient(180deg, rgba(6, 20, 50, .14) 0%, rgba(5, 18, 46, .26) 52%, rgba(3, 12, 34, .46) 100%),
     url('/static/bg/sidebar-campus.png');
   background-size: cover, cover;
   background-position: center top, center bottom;
@@ -114,7 +114,7 @@ function signOut() {
 .main {
   margin-left: 232px; min-width: 0; flex: 1;
   background-image:
-    linear-gradient(180deg, rgba(244, 249, 255, .86) 0%, rgba(248, 252, 255, .9) 48%, rgba(242, 247, 255, .94) 100%),
+    linear-gradient(180deg, rgba(246, 251, 255, .56) 0%, rgba(248, 252, 255, .46) 46%, rgba(243, 249, 255, .6) 100%),
     url('/static/bg/content-waves.png');
   background-size: cover, cover;
   background-position: center top, top right;
