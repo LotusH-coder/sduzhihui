@@ -307,7 +307,7 @@ onMounted(bootstrap)
       <button @click="changeWeek(1)">›</button>
     </view>
     <view class="filters">
-      <button v-for="f in [['ALL', '全部'], ['COURSE', '课程'], ['LAB', '实验课'], ['EXPERIMENT', '实验任务']]" :key="f[0]" :class="{ active: filter === f[0] }" @click="filter = f[0]">{{ f[1] }}</button>
+      <button v-for="f in [['ALL', '全部'], ['COURSE', '课程'], ['LAB', '实验课'], ['EXPERIMENT', '实验任务']]" :key="f[0]" :class="{ active: filter === f[0] }" :title="filter === f[0] && f[0] !== 'ALL' ? '再次点击取消筛选' : ''" @click="filter = filter === f[0] ? 'ALL' : f[0]">{{ f[1] }}</button>
     </view>
     <view class="legend">
       <span class="dot course"></span>课程<span class="dot lab"></span>实验课<span class="dot deadline"></span>截止
@@ -360,7 +360,7 @@ onMounted(bootstrap)
       <button class="add" @click="openAdd">＋ 添加日程</button>
     </view>
     <view class="event-filters">
-      <text v-for="tab in (['ALL', 'PERSONAL', 'DEADLINE', 'INFORMATION'] as const)" :key="tab" class="chip" :class="{ active: eventFilter === tab }" @click="eventFilter = tab">{{ tab === 'ALL' ? '全部' : eventTypeLabels[tab] }}</text>
+      <text v-for="tab in (['ALL', 'PERSONAL', 'DEADLINE', 'INFORMATION'] as const)" :key="tab" class="chip" :class="{ active: eventFilter === tab }" @click="eventFilter = eventFilter === tab ? 'ALL' : tab">{{ tab === 'ALL' ? '全部' : eventTypeLabels[tab] }}</text>
     </view>
     <view v-if="!filteredEvents.length" class="event-empty"><strong>还没有个人日程</strong><p>点右上角按钮添加，或从信息中心「加入日程」。</p></view>
     <view v-else class="event-list">
@@ -479,7 +479,7 @@ onMounted(bootstrap)
 .calendar-toolbar{display:flex;align-items:center;gap:24px;padding:14px 18px;margin-bottom:14px}
 .week-switch{display:flex;align-items:center;gap:12px}
 .week-switch .semester{font-size: 14px;color:var(--muted)}
-.week-switch button{width:32px;height:32px;border-radius:10px;background:var(--primary-soft);color:var(--primary);font-size: 20px;border:0;cursor:pointer;transition:all var(--t-fast)}
+.week-switch button{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;line-height:1;border-radius:10px;background:var(--primary-soft);color:var(--primary);font-size: 20px;border:0;cursor:pointer;transition:all var(--t-fast)}
 .week-switch button:hover{background:var(--primary);color:#fff;transform:translateY(-1px)}
 .filters{display:flex;gap:5px;flex:1}
 .filters button{padding:8px 12px;border-radius:10px;color:var(--muted);background:transparent;font-size: 16px;border:0;cursor:pointer;transition:all var(--t-fast)}
