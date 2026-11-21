@@ -1,4 +1,4 @@
-# 生产环境配置：关闭演示账号、强制安全检查、外部提醒渠道占位。
+# 生产环境配置：关闭演示账号、强制安全检查、外部提醒渠道占位（邮件已实现，移动端待接入）。
 # 激活方式：docker-compose 中加 SPRING_PROFILES_ACTIVE=prod，或 java -Dspring.profiles.active=prod -jar app.jar
 # 敏感配置（JWT_SECRET、AI_API_KEY、邮件/推送密钥、数据库密码）必须通过环境变量注入，禁止写死。
 
@@ -46,6 +46,10 @@ ai:
   base-url: ${AI_BASE_URL:https://api.deepseek.com}
   api-key: ${AI_API_KEY:}
   model: ${AI_MODEL:deepseek-chat}
+
+# 邮件提醒：SMTP 连接与开关统一在 application.yml 中用 SMTP_* / EMAIL_PUSH_ENABLED 环境变量配置，
+# 未配置 SMTP_HOST 时邮件渠道自动跳过，不影响站内通知
+
 
 # 监控告警占位：接入 Prometheus / Grafana / Loki 后在此挂载 actuator
 management:
