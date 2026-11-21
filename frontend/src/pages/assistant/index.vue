@@ -14,6 +14,12 @@ const error = ref('')
 const aiStatus = ref<AiStatus | null>(null)
 const testing = ref(false)
 const testResult = ref<AiTestResult | null>(null)
+// 模型配置默认收起，通过页面右上角的小机器人图标唤起
+const showModel = ref(false)
+function toggleModel() {
+  showModel.value = !showModel.value
+  if (showModel.value) uni.pageScrollTo({ scrollTop: 0, duration: 300 })
+}
 
 // ---------- 智能问答 ----------
 const SOURCE_LABEL: Record<string, string> = {
@@ -72,7 +78,20 @@ onMounted(() => { loadTools(); loadStatus() })
 </script>
 <template>
   <AppShell active="assistant" title="AI 个人助手" subtitle="通过受控工具读取各模块数据，重要操作始终由你确认。">
-    <view class="ai-banner card">
+    <template #actions>
+      <button class="ghost robot-toggle" :class="{ on: showModel }" title="模型配置" aria-label="模型配置" @click="toggleModel">
+        <svg class="robot-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="7.5" width="16" height="12" rx="4" />
+          <path d="M12 3.5v4" />
+          <circle cx="12" cy="2.8" r="1.1" fill="currentColor" stroke="none" />
+          <circle cx="9.2" cy="13.2" r="1.5" fill="currentColor" stroke="none" />
+          <circle cx="14.8" cy="13.2" r="1.5" fill="currentColor" stroke="none" />
+          <path d="M9.4 16.6h5.2" />
+          <path d="M2.6 12.4v2.8M21.4 12.4v2.8" />
+        </svg>
+      </button>
+    </template>
+    <view v-if="showModel" class="ai-banner card">
       <view class="banner-head">
         <view>
           <text class="eyebrow">模型服务</text>
@@ -155,6 +174,11 @@ onMounted(() => { loadTools(); loadStatus() })
 </template>
 <style scoped>
 .ai-banner{margin-bottom:14px}
+/* 右上角小机器人：唤起/收起模型配置 */
+.robot-toggle{display:inline-flex;align-items:center;justify-content:center;width:42px;height:42px;padding:0;border-radius:13px;color:var(--muted);transition:color var(--t-fast),background var(--t-fast),border-color var(--t-fast),box-shadow var(--t-fast),transform var(--t-fast)}
+.robot-toggle .robot-icon{width:22px;height:22px;display:block}
+.robot-toggle:hover{color:var(--primary);border-color:rgba(23,105,224,.35);background:var(--primary-50);transform:translateY(-1px)}
+.robot-toggle.on{color:#fff;background:linear-gradient(135deg,var(--primary),#3b8bff);border-color:transparent;box-shadow:0 10px 22px rgba(23,105,224,.28)}
 .ai-banner p{margin:6px 0 0;color:var(--muted);font-size: 15px;line-height:1.7}
 .banner-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .banner-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
