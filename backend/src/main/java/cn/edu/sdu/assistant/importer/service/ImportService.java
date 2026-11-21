@@ -41,6 +41,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -198,6 +199,22 @@ public class ImportService {
             return List.of(insert(batch, 1, "IMAGE", "TEXT", raw, parsed, "NEEDS_OCR"));
         }
         String text = ocr.recognize(java.nio.file.Path.of(file.getStoragePath()));
+        // 课表图片：先尝试把 OCR 文本结构化为课程候选，识别成功则直接生成课表候选
+        if (List.of("AUTO", "COURSE_SCHEDULE", "LAB_SCHEDULE").contains(batch.getImportType())) {
+            String semester = ImageScheduleTextParser.detectSemester(text, LocalDate.now());
+            List<CourseScheduleCandidate> scheduleRows = ImageScheduleTextParser.tryParse(text, semester);
+            if (!scheduleRows.isEmpty()) {
+                batch.setDetectedType("COURSE_SCHEDULE");
+                List<DataImportCandidate> out = new ArrayList<>();
+                int rowNo = 1;
+                for (CourseScheduleCandidate candidate : scheduleRows) {
+                    Map<String, Object> lineRaw = Map.of("fileName", file.getOriginalName(),
+                            "line", candidate.rawText() == null ? "" : candidate.rawText());
+                    out.add(insert(batch, rowNo++, "", "COURSE_SCHEDULE", lineRaw, candidate, "PENDING"));
+                }
+                return out;
+            }
+        }
         Map<String, Object> parsed = new LinkedHashMap<>();
         parsed.put("text", text);
         parsed.put("sourceType", "IMAGE_OCR");
