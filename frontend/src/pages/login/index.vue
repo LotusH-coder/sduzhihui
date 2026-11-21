@@ -21,9 +21,9 @@ async function submit(){ try{loading.value=true;error.value='';await store.login
 .visual-copy{position:relative;z-index:2;max-width:660px;animation:fadeUp .6s var(--ease) both}
 .light{color:#acd0ff !important}
 .visual h1{font-size:clamp(36px,4.1vw,62px);line-height:1.18;margin:18px 0 24px;letter-spacing:-.04em;font-weight:800}
-.visual p{max-width:570px;line-height:1.95;color:#d6e7ff;font-size:15px}
+.visual p{max-width:570px;line-height:1.95;color:#d6e7ff;font-size: 17px}
 .chips{display:flex;gap:10px;margin-top:32px;flex-wrap:wrap}
-.chips text{padding:8px 14px;border:1px solid rgba(255,255,255,.22);border-radius:999px;font-size:12px;background:rgba(255,255,255,.06);backdrop-filter:blur(4px)}
+.chips text{padding:8px 14px;border:1px solid rgba(255,255,255,.22);border-radius:999px;font-size: 14px;background:rgba(255,255,255,.06);backdrop-filter:blur(4px)}
 .orb{position:absolute;border-radius:50%;filter:blur(2px)}
 .one{width:420px;height:420px;right:-150px;top:-110px;background:radial-gradient(circle,rgba(120,180,255,.5),transparent 65%)}
 .two{width:240px;height:240px;left:-80px;bottom:-60px;background:radial-gradient(circle,rgba(123,82,217,.45),transparent 65%)}
@@ -32,13 +32,13 @@ async function submit(){ try{loading.value=true;error.value='';await store.login
 .form-side{display:grid;place-items:center;padding:40px;background:radial-gradient(600px 400px at 80% 110%,rgba(23,105,224,.05),transparent 60%)}
 .login-card{width:min(396px,100%);animation:fadeUp .55s var(--ease) both}
 .brand-row{display:flex;align-items:center;gap:12px;margin-bottom:48px}
-.seal{display:grid;place-items:center;width:46px;height:46px;border-radius:15px;background:linear-gradient(145deg,#1769e0,#4d9aff);color:#fff;font-size:22px;font-weight:900;box-shadow:0 10px 22px rgba(23,105,224,.35)}
+.seal{display:grid;place-items:center;width:46px;height:46px;border-radius:15px;background:linear-gradient(145deg,#1769e0,#4d9aff);color:#fff;font-size: 22px;font-weight:900;box-shadow:0 10px 22px rgba(23,105,224,.35)}
 .brand-row strong,.brand-row small{display:block}
-.brand-row strong{font-size:17px}
-.brand-row small{color:var(--muted);font-size:10px;margin-top:4px;letter-spacing:.04em}
-.login-card h2{font-size:30px;margin:0 0 8px;letter-spacing:-.02em}
+.brand-row strong{font-size: 17px}
+.brand-row small{color:var(--muted);font-size: 12px;margin-top:4px;letter-spacing:.04em}
+.login-card h2{font-size: 30px;margin:0 0 8px;letter-spacing:-.02em}
 .login-card>p{color:var(--muted);margin-bottom:28px}
-.login-card label{display:block;font-size:13px;font-weight:650;margin:18px 0 8px;color:var(--ink-2)}
+.login-card label{display:block;font-size: 15px;font-weight:650;margin:18px 0 8px;color:var(--ink-2)}
 .login-card input{
   height:50px;width:100%;border:1.5px solid var(--line);border-radius:13px;padding:0 14px;
   background:var(--surface-2);transition:all var(--t-fast);outline:none;
@@ -46,20 +46,20 @@ async function submit(){ try{loading.value=true;error.value='';await store.login
 .login-card input:focus{border-color:var(--primary-400);background:#fff;box-shadow:0 0 0 4px var(--primary-soft)}
 .login-card button{
   width:100%;height:52px;border-radius:14px;background:linear-gradient(135deg,var(--primary-400),var(--primary));
-  color:#fff;font-weight:700;font-size:15px;margin-top:26px;cursor:pointer;
+  color:#fff;font-weight:700;font-size: 17px;margin-top:26px;cursor:pointer;
   box-shadow:var(--shadow-primary);transition:all var(--t-fast);
 }
 .login-card button:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px)}
 .login-card button:disabled{opacity:.65;cursor:not-allowed}
-.demo{display:block;text-align:center;color:var(--muted-2);margin-top:16px;font-size:11px;line-height:1.6}
-.error{color:var(--danger);font-size:12px;margin-top:12px;padding:9px 12px;background:var(--danger-soft);border-radius:9px}
+.demo{display:block;text-align:center;color:var(--muted-2);margin-top:16px;font-size: 13px;line-height:1.6}
+.error{color:var(--danger);font-size: 14px;margin-top:12px;padding:9px 12px;background:var(--danger-soft);border-radius:9px}
 
 @keyframes fadeUp{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
 
 @media(max-width:800px){
   .login-page{grid-template-columns:1fr}
   .visual{min-height:230px;padding:40px 24px}
-  .visual h1{font-size:30px}
+  .visual h1{font-size: 30px}
   .visual p{display:none}
   .chips{margin-top:18px}
   .form-side{padding:28px 22px}

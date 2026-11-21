@@ -63,14 +63,14 @@ function signOut() {
   box-shadow: 0 8px 18px rgba(77,154,255,.35);
 }
 .brand-cn, .brand-en { display: block; }
-.brand-cn { font-weight: 750; font-size: 16px; }
-.brand-en { font-size: 8px; opacity: .6; letter-spacing: .16em; margin-top: 3px; }
+.brand-cn { font-weight: 750; font-size: 18px; }
+.brand-en { font-size: 10px; opacity: .6; letter-spacing: .16em; margin-top: 3px; }
 
 .nav { display: grid; gap: 4px; margin-top: 8px; }
 .nav-item {
   display: flex; align-items: center; gap: 12px;
   padding: 11px 14px; border-radius: 12px;
-  color: #c9d8ee; cursor: pointer; font-size: 14px;
+  color: #c9d8ee; cursor: pointer; font-size: 16px;
   position: relative; transition: all var(--t-fast);
 }
 .nav-item::before {
@@ -86,7 +86,7 @@ function signOut() {
 .nav-item.active::before { transform: translateY(-50%) scaleY(1); }
 .nav-icon { width: 20px; text-align: center; opacity: .92; }
 
-.privacy { margin-top: auto; padding: 14px 8px 4px; font-size: 12px; color: #d9e8ff; }
+.privacy { margin-top: auto; padding: 14px 8px 4px; font-size: 14px; color: #d9e8ff; }
 .privacy small { display: block; opacity: .55; margin-top: 4px; }
 
 /* —— 主区 / 顶栏 —— */
@@ -100,7 +100,7 @@ function signOut() {
   backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
 .mobile-brand { display: none; font-weight: 750; color: var(--ink); }
-.top-actions { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin-left: auto; }
+.top-actions { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; margin-left: auto; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
 .bell {
   position: relative; display: grid; place-items: center;
@@ -109,11 +109,11 @@ function signOut() {
   transition: all var(--t-fast);
 }
 .bell:hover { background: var(--primary-soft); color: var(--primary); transform: translateY(-1px); }
-.bell-icon { font-size: 15px; line-height: 1; }
+.bell-icon { font-size: 17px; line-height: 1; }
 .bell-count {
   position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: var(--r-pill); background: var(--danger); color: #fff;
-  font-size: 9px; font-weight: 700; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; display: grid; place-items: center;
   border: 2px solid #fff;
 }
 .avatar {
@@ -122,10 +122,10 @@ function signOut() {
   color: var(--primary); font-weight: 700; margin-left: 8px;
 }
 .user-name { color: var(--ink); font-weight: 600; }
-.role-badge { padding: 3px 10px; border-radius: var(--r-pill); background: var(--primary-soft); color: var(--primary); font-size: 11px; font-weight: 600; }
+.role-badge { padding: 3px 10px; border-radius: var(--r-pill); background: var(--primary-soft); color: var(--primary); font-size: 13px; font-weight: 600; }
 .role-badge.reviewer { background: var(--purple-soft); color: var(--purple); }
 .role-badge.admin { background: var(--success-soft); color: var(--success); }
-.signout { color: #7c8ba0; cursor: pointer; font-size: 12px; padding: 4px 8px; border-radius: 8px; transition: all var(--t-fast); }
+.signout { color: #7c8ba0; cursor: pointer; font-size: 14px; padding: 4px 8px; border-radius: 8px; transition: all var(--t-fast); }
 .signout:hover { color: var(--danger); background: var(--danger-soft); }
 
 .page-heading {
@@ -166,7 +166,7 @@ function signOut() {
     z-index: 5; box-shadow: 0 14px 32px rgba(30,54,90,.18);
   }
   .bottom-nav view { display: grid; gap: 4px; text-align: center; color: #7b89a0; font-size: 17px; transition: color var(--t-fast); }
-  .bottom-nav small { font-size: 10px; }
+  .bottom-nav small { font-size: 12px; }
   .bottom-nav .active { color: var(--primary); transform: translateY(-2px); }
   .ai-fab { right: 16px; bottom: 86px; width: 50px; height: 50px; border-radius: 16px; font-size: 21px; }
 }

@@ -67,15 +67,15 @@
   --s-6: 24px;
   --s-8: 32px;
 
-  /* 字体层级 */
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-base: 14px;
-  --fs-md: 15px;
-  --fs-lg: 17px;
-  --fs-xl: 22px;
-  --fs-2xl: 28px;
-  --fs-3xl: 36px;
+  /* 字体层级（整体上调，保证阅读舒适） */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 15px;
+  --fs-md: 16px;
+  --fs-lg: 19px;
+  --fs-xl: 24px;
+  --fs-2xl: 30px;
+  --fs-3xl: 40px;
 
   /* 动效 */
   --ease: cubic-bezier(.22, 1, .36, 1);
@@ -108,7 +108,7 @@ body {
 
 /* ---------- 3. 页面骨架（沿用既有类名）---------- */
 .page { min-height: 100vh; }
-.content { width: min(1240px, 100%); margin: 0 auto; padding: 30px 32px 130px; }
+.content { width: min(1320px, 100%); margin: 0 auto; padding: 32px 34px 130px; }
 .grid { display: grid; gap: var(--s-4); }
 .two-col { grid-template-columns: minmax(0, 1.55fr) minmax(280px, .8fr); }
 
@@ -205,9 +205,68 @@ input, textarea, select {
 .fade-up { animation: fadeUp .5s var(--ease) both; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 
+/* ---------- 5. 动效与精致度增强 ---------- */
+/* 内容区子块依次浮现，避免整页“静态截图”观感 */
+@keyframes riseIn {
+  from { opacity: 0; transform: translate3d(0, 18px, 0) scale(.995); }
+  to { opacity: 1; transform: none; }
+}
+.content > * { animation: riseIn .6s var(--ease) both; }
+.content > *:nth-child(1) { animation-delay: .02s; }
+.content > *:nth-child(2) { animation-delay: .07s; }
+.content > *:nth-child(3) { animation-delay: .12s; }
+.content > *:nth-child(4) { animation-delay: .17s; }
+.content > *:nth-child(5) { animation-delay: .22s; }
+.content > *:nth-child(6) { animation-delay: .27s; }
+.content > *:nth-child(7) { animation-delay: .32s; }
+.content > *:nth-child(n + 8) { animation-delay: .36s; }
+
+/* 卡片悬浮：轻微上浮 + 主色描边，增强可交互感 */
+.card { position: relative; }
+.card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow-lg);
+  border-color: rgba(23, 105, 224, .18);
+}
+.card:active { transform: translateY(-1px); }
+
+/* 主按钮：高光扫过 */
+.btn-primary, .btn-soft, .primary {
+  position: relative; overflow: hidden;
+  transition: transform var(--t-fast), box-shadow var(--t-fast), background var(--t-fast), filter var(--t-fast);
+}
+.btn-primary::after, .btn-soft::after, .primary::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, .38) 50%, transparent 80%);
+  transform: translateX(-130%);
+  transition: transform .65s var(--ease);
+}
+.btn-primary:hover::after, .btn-soft:hover::after, .primary:hover::after { transform: translateX(130%); }
+.btn-primary:hover, .primary:hover { transform: translateY(-2px); box-shadow: 0 16px 34px rgba(23, 105, 224, .32); }
+.btn-primary:active, .primary:active { transform: translateY(0) scale(.985); }
+
+/* 标题层级更紧凑，阅读节奏更清晰 */
+.content h2 { letter-spacing: -.015em; }
+.content h3 { letter-spacing: -.01em; }
+
+/* 键盘可达性 */
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid rgba(23, 105, 224, .25);
+  outline-offset: 2px;
+}
+
 @media (max-width: 800px) {
-  .content { padding: 20px 16px 110px; }
+  body { font-size: 15px; }
+  .content { padding: 18px 14px 118px; }
   .two-col { grid-template-columns: 1fr; }
-  .title { font-size: 23px; }
-  .section-card { padding: var(--s-4); }
+  .title { font-size: 24px; }
+  .section-card { padding: 18px; }
+  .content > * { animation-duration: .45s; }
+  /* 触屏设备不做悬浮位移，避免误触抖动 */
+  .card:hover, .btn-primary:hover, .primary:hover { transform: none; }
+  .card:hover { box-shadow: var(--shadow-md); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
 }
