@@ -124,7 +124,8 @@ onMounted(() => { loadTools(); loadStatus() })
         <p v-if="chatResult.answer" class="answer">{{ chatResult.answer }}</p>
         <p v-else class="answer muted">{{ chatResult.message }}</p>
         <p class="answer-note">
-          <template v-if="chatResult.generated">由 {{ chatResult.provider }} · {{ chatResult.model }} 依据下方来源生成，请以原文为准。</template>
+          <template v-if="chatResult.generated && chatResult.sources.length">由 {{ chatResult.provider }} · {{ chatResult.model }} 依据下方来源生成，请以原文为准。</template>
+          <template v-else-if="chatResult.generated">由 {{ chatResult.provider }} · {{ chatResult.model }} 生成的通用回答，未在你的资料中找到依据，请注意核对。</template>
           <template v-else>{{ chatResult.message }}</template>
         </p>
 

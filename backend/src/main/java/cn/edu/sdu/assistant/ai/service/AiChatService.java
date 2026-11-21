@@ -16,7 +16,8 @@ import java.util.Optional;
 
 /**
  * 助手问答：先检索本人知识库与相关业务数据，再把真实片段交给模型生成回答。
- * 强制约束：模型只能依据给定片段作答；无片段时直接告知，不调用模型编造；
+ * 检索命中时：模型只能依据给定片段作答，并用【编号】标注出处；
+ * 检索未命中时：改用模型的通用知识正常回答，并明确提示“非来自个人资料”；
  * 模型未配置或调用失败时退回“只返回检索来源”，并明确提示用户自行核对。
  */
 @Service
@@ -32,6 +33,16 @@ public class AiChatService {
             2. 资料不足以回答时，直接说明“现有资料不足以回答”，并指出还缺少什么。
             3. 引用资料时用【编号】标注出处，编号必须与资料编号一致。
             4. 用中文回答，简洁分点，不输出 Markdown 标题。
+            """;
+
+    /** 未检索到个人资料时使用的通用问答提示词：允许模型用自身知识正常作答 */
+    private static final String GENERAL_SYSTEM_PROMPT = """
+            你是山东大学学生的个人学习助手。
+            当前用户的知识库与个人数据中没有检索到与该问题相关的资料，请直接使用你自己的知识正常回答。
+            必须遵守：
+            1. 正常、完整地解答问题，不要以“资料不足”为由拒绝回答。
+            2. 不要虚构来源、附件或用户个人数据，也不要声称答案来自用户的知识库。
+            3. 用中文回答，简洁分点，不输出 Markdown 标题。
             """;
 
     private final KnowledgeService knowledgeService;
@@ -82,8 +93,20 @@ public class AiChatService {
         String provider = ai.provider();
         String model = ai.model();
         if (sources.isEmpty()) {
-            return new AiChatResult(q, false, false, null,
-                    "在你的知识库与个人数据中没有找到与该问题相关的内容。可先上传课件或笔记，或换一种问法。",
+            // 未命中本人知识库/业务数据：改用模型自身知识正常回答，不再直接拒答
+            if (!ai.configured()) {
+                return new AiChatResult(q, false, false, null,
+                        "在你的知识库与个人数据中没有找到与该问题相关的内容，且 AI 模型尚未配置，暂时无法作答。可先上传课件或笔记后再试。",
+                        List.of(), provider, model);
+            }
+            Optional<String> general = ai.chat(GENERAL_SYSTEM_PROMPT, q, 1200);
+            if (general.isEmpty()) {
+                return new AiChatResult(q, false, false, null,
+                        "未在你的资料中找到相关内容，且 AI 调用失败，请稍后重试。",
+                        List.of(), provider, model);
+            }
+            return new AiChatResult(q, true, true, general.get(),
+                    "未在你的知识库中找到直接相关的资料，以下为模型的通用回答，请注意核对。",
                     List.of(), provider, model);
         }
         if (!ai.configured()) {
