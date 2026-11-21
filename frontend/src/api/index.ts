@@ -1,5 +1,5 @@
 import { request } from './http'
-import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, AssessmentReviewStats, AssessmentAuditItem, ReviewerOption, ReviewScopeView, CollegeView, StudentCollegeView, ReviewerCollegeView, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
+import type { LoginResult, TodoItem, Course, ExperimentProject, ExperimentTask, ExperimentDependency, ExperimentArtifactView, ProjectView, FileAttachment, ImportBatchView, TimelineItem, CalendarEvent, CalendarEventPayload, Semester, InformationView, PageView, InfoStats, InfoSource, AppNotification, NotificationPreferences, CurriculumPlan, PlanDetailView, AcademicOverview, GradeRecord, GradePayload, AssessmentOverview, AssessmentRuleView, AssessmentProfile, AssessmentProfilePayload, AssessmentRecord, AssessmentRecordPayload, AssessmentReviewPayload, AssessmentReviewPendingItem, AssessmentReviewStats, AssessmentAuditItem, ReviewerOption, ReviewScopeView, CollegeView, StudentCollegeView, ReviewerCollegeView, AdminUserView, AdminUserCreatePayload, KnowledgeDocument, KnowledgePage, KnowledgeMetaPayload, KnowledgeAskResult, KnowledgeCapabilities, KnowledgeShareInfo, SharedKnowledgeView, KnowledgeExportParams, DashboardView, AiTool, AiQueryResult } from '../types/api'
 
 export const authApi = {
   login: (studentNo: string, password: string) => request<LoginResult>({ url: '/auth/login', method: 'POST', data: { studentNo, password } }),
@@ -135,6 +135,12 @@ export const adminApi = {
   setStudentCollege:(id:number,collegeId:number|null)=>request<StudentCollegeView>({url:`/admin/students/${id}/college`,method:'PUT',data:{collegeId}}),
   reviewers:()=>request<ReviewerCollegeView[]>({url:'/admin/reviewers',method:'GET'}),
   setUserColleges:(id:number,collegeIds:number[])=>request<CollegeView[]>({url:`/admin/users/${id}/colleges`,method:'PUT',data:{collegeIds}}),
+  users:(params:{keyword?:string;role?:string;collegeId?:number})=>{
+    const qs=Object.entries(params).filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`${k}=${encodeURIComponent(String(v))}`).join('&')
+    return request<AdminUserView[]>({url:`/admin/users${qs?'?'+qs:''}`,method:'GET'})
+  },
+  createStudent:(data:AdminUserCreatePayload)=>request<AdminUserView>({url:'/admin/users',method:'POST',data}),
+  setUserStatus:(id:number,status:'ACTIVE'|'DISABLED')=>request<AdminUserView>({url:`/admin/users/${id}/status`,method:'PUT',data:{status}}),
 }
 export const knowledgeApi = {
   list:(params:{query?:string;courseId?:number;semester?:string;docType?:string;indexStatus?:string;page?:number;size?:number})=>{

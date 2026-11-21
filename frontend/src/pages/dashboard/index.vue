@@ -72,7 +72,7 @@ onMounted(load)
   <template v-else-if="data">
     <!-- 六大模块卡面 -->
     <view class="stats">
-      <view class="stat-card clickable" @click="openPage('information')">
+      <view class="stat-card cream clickable" @click="openPage('information')">
         <view class="stat-head"><text class="emoji">📬</text><text class="pill amber">信息</text></view>
         <view class="stat-main"><strong>{{ info?.pending ?? 0 }}</strong><small>待处理信息</small></view>
         <view class="stat-sub">
@@ -80,13 +80,13 @@ onMounted(load)
         </view>
       </view>
 
-      <view class="stat-card clickable" @click="openPage('calendar')">
+      <view class="stat-card sky clickable" @click="openPage('calendar')">
         <view class="stat-head"><text class="emoji">📅</text><text class="pill blue">日程</text></view>
         <view class="stat-main"><strong>{{ data.calendarUpcoming7d }}</strong><small>7天内事件</small></view>
         <view class="stat-sub"><text>个人日程 {{ data.calendarPersonalTotal }}</text></view>
       </view>
 
-      <view class="stat-card clickable" @click="openPage('academic')">
+      <view class="stat-card lilac clickable" @click="openPage('academic')">
         <view class="stat-head"><text class="emoji">📚</text><text class="pill purple">学业</text></view>
         <view class="stat-main"><strong>{{ weightedScore }}</strong><small>加权分</small></view>
         <view class="stat-sub">
@@ -94,7 +94,7 @@ onMounted(load)
         </view>
       </view>
 
-      <view class="stat-card clickable" @click="openPage('assessment')">
+      <view class="stat-card mint clickable" @click="openPage('assessment')">
         <view class="stat-head"><text class="emoji">🏆</text><text class="pill green">综测</text></view>
         <view class="stat-main"><strong>{{ assessmentTotal != null ? assessmentTotal.toFixed(1) : '--' }}</strong><small>{{ assessment ? assessment.academicYear + ' 年度' : '待开启年度' }}</small></view>
         <view class="stat-sub" v-if="assessment">
@@ -104,13 +104,13 @@ onMounted(load)
         <view class="stat-sub" v-else><text>先去综测中心选年度</text></view>
       </view>
 
-      <view class="stat-card clickable" @click="openPage('experiment')">
+      <view class="stat-card sky clickable" @click="openPage('experiment')">
         <view class="stat-head"><text class="emoji">🔬</text><text class="pill teal">实验</text></view>
         <view class="stat-main"><strong>{{ data.experimentDone }}/{{ data.experimentTasks }}</strong><small>已完成任务</small></view>
         <view class="stat-sub"><text>{{ data.experimentProjects }} 个项目</text><text>完成度 {{ experimentProgress }}%</text></view>
       </view>
 
-      <view class="stat-card clickable" @click="openPage('knowledge')">
+      <view class="stat-card lilac clickable" @click="openPage('knowledge')">
         <view class="stat-head"><text class="emoji">📖</text><text class="pill rose">知识库</text></view>
         <view class="stat-main"><strong>{{ data.knowledgeTotal }}</strong><small>资料与笔记</small></view>
         <view class="stat-sub"><text>已索引 {{ data.knowledgeIndexed }}</text><text>索引率 {{ indexedRatio }}%</text></view>
@@ -202,22 +202,27 @@ onMounted(load)
 .error button:hover{transform:translateY(-1px);filter:brightness(.96)}
 .loading{padding:40px;text-align:center;color:var(--muted);font-size: 16px}
 
-.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:14px}
-.stat-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;display:grid;gap:8px;transition:box-shadow var(--t),transform var(--t),border-color var(--t)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:18px}
+.stat-card{position:relative;overflow:hidden;background:var(--surface);border:1px solid rgba(255,255,255,.72);border-radius:16px;padding:18px 20px 14px;display:grid;gap:8px;box-shadow:0 10px 26px rgba(35,68,120,.07);transition:box-shadow var(--t),transform var(--t),border-color var(--t)}
+.stat-card.sky{background:linear-gradient(150deg,#e8f3ff,#f7fbff)}
+.stat-card.lilac{background:linear-gradient(150deg,#f1ecff,#faf8ff)}
+.stat-card.cream{background:linear-gradient(150deg,#fff4df,#fffdf7)}
+.stat-card.mint{background:linear-gradient(150deg,#e6f8f0,#f8fffb)}
 .stat-card.clickable{cursor:pointer}
-.stat-card.clickable:hover{transform:translateY(-2px);box-shadow:var(--shadow-md);border-color:var(--primary-400)}
+.stat-card.clickable:hover{transform:translateY(-3px);box-shadow:var(--shadow-md)}
 .stat-head{display:flex;justify-content:space-between;align-items:center}
-.stat-head .emoji{font-size: 22px}
-.pill{padding:3px 9px;border-radius:var(--r-pill);font-size: 14px;font-weight:700}
+.stat-head .emoji{position:absolute;right:16px;top:10px;font-size:48px;opacity:.16;pointer-events:none}
+.pill{padding:4px 11px;border-radius:var(--r-pill);font-size:13px;font-weight:700;display:inline-flex;align-items:center;gap:6px}
+.pill::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.75}
 .pill.amber{background:var(--amber-soft);color:var(--amber)}
 .pill.blue{background:var(--primary-soft);color:var(--primary)}
 .pill.purple{background:var(--purple-soft);color:var(--purple)}
 .pill.green{background:var(--success-soft);color:var(--success)}
 .pill.teal{background:var(--teal-soft);color:var(--teal)}
 .pill.rose{background:var(--rose-soft);color:var(--rose)}
-.stat-main strong{font-size: 30px;color:var(--ink);font-weight:800;line-height:1.1}
-.stat-main small{font-size: 15px;color:var(--muted);display:block;margin-top:3px}
-.stat-sub{display:flex;gap:10px;color:var(--muted);font-size: 14px;border-top:1px dashed var(--line);padding-top:8px}
+.stat-main strong{font-size:32px;color:var(--ink);font-weight:800;line-height:1.05;letter-spacing:-.02em}
+.stat-main small{font-size:13px;color:var(--muted);display:block;margin-top:4px}
+.stat-sub{display:flex;gap:10px;color:var(--muted);font-size:12px;border-top:1px dashed rgba(120,145,180,.28);padding-top:8px}
 
 .panels{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px;margin-bottom:14px}
 .panel{padding:22px}

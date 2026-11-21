@@ -137,6 +137,12 @@ export interface CollegeView { id:number; collegeCode:string; collegeName:string
 export interface ReviewScopeView { colleges:CollegeView[]; assigned:boolean; message:string }
 export interface StudentCollegeView { id:number; studentNo:string; displayName:string; collegeId?:number; collegeName?:string; createdAt?:string }
 export interface ReviewerCollegeView { id:number; studentNo:string; displayName:string; colleges:CollegeView[] }
+/** 管理员学生账号视图 */
+export interface AdminUserView {
+  id:number; studentNo:string; displayName:string; role:string
+  collegeId?:number; collegeName?:string; status:string; createdAt?:string
+}
+export interface AdminUserCreatePayload { studentNo:string; displayName:string; collegeId:number; password:string }
 export interface AssessmentAuditItem {
   id:number; fromStatus:string; toStatus:string; comment?:string; operatorName?:string; createdAt:string
 }
