@@ -29,7 +29,7 @@ const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDUL
 <AppShell active="calendar" title="导入与内容识别" subtitle="上传课表、实验安排、成绩表、PDF 或图片。解析结果确认后才写入统一视图。">
   <view class="upload-grid">
     <view class="card upload-card" @click="pickDocument"><view class="upload-icon excel">表</view><view><h3>上传 Excel 或 PDF</h3><p>支持课程表、实验安排表、成绩表和文字型 PDF</p><span>选择文件</span></view></view>
-    <view class="card upload-card" @click="pickImage"><view class="upload-icon image">识</view><view><h3>拍照或选择图片</h3><p>保留原图，并提取其中的课程和实验文字</p><span>{{ocrConfigured?'开始图片识别':'上传图片（OCR 待配置）'}}</span></view></view>
+    <view class="card upload-card" @click="pickImage"><view class="upload-icon image">识</view><view><h3>拍照或选择图片</h3><p>保留原图，并提取其中的课程和实验文字</p><span>{{ocrConfigured?'开始图片识别':'上传图片（本机识别不可用）'}}</span></view></view>
   </view>
   <view class="privacy-note"><strong>确认后写入</strong><text>原始文件会保留。系统不会把不确定的时间或课程信息直接加入正式课表。</text></view>
   <view class="guide card">
@@ -53,7 +53,7 @@ const detectedLabel=(t?:string)=>({LAB_SCHEDULE:'实验安排表',COURSE_SCHEDUL
     <view class="result-head card"><view><text class="eyebrow">IMPORT BATCH</text><h2>{{result.batch.fileName}}</h2><p>{{detectedLabel(result.batch.detectedType)||'未识别表格类型'}} · {{result.batch.totalRows}} 条记录 · {{result.batch.validRows}} 条可确认 · 状态 {{batchStatusText(result.batch.status)}}</p></view><view class="batch-count"><strong>{{rows.filter(r=>r.status==='CONFIRMED').length}}</strong><span>已确认</span></view></view>
     <view v-if="result.batch.status==='UNSUPPORTED_TYPE'" class="ocr-warning"><strong>{{detectedLabel(result.batch.detectedType)}}暂未开放导入</strong><text>{{result.batch.errorMessage}}</text></view>
     <view v-if="result.batch.detectedType==='STUDENT_ROSTER'" class="ocr-warning"><strong>学生名单请到「学院管理」确认</strong><text>学生名单导入仅管理员可确认；未知学院需在学院管理页逐行选择后再写入，不会自动创建学院。</text></view>
-    <view v-if="result.batch.status==='OCR_NOT_CONFIGURED'" class="ocr-warning"><strong>图片已安全保存，但本机 OCR 尚未配置。</strong><text>设置后端环境变量 TESSERACT_COMMAND 后即可自动识别中文和英文。</text></view>
+    <view v-if="result.batch.status==='OCR_NOT_CONFIGURED'" class="ocr-warning"><strong>图片已安全保存，但本机没有可用的文字识别引擎。</strong><text>Windows 可在「设置 → 时间和语言 → 语言」中安装中文 OCR 语言包，或设置后端环境变量 TESSERACT_COMMAND。</text></view>
     <view v-if="rows.length" class="candidate-panel card"><view class="panel-tools"><view><h3>待确认记录</h3><p>可以修正识别字段，再写入统一课表或成绩单。</p></view><input v-model="query" placeholder="搜索课程、教师或地点"/></view>
       <view class="candidate" v-for="row in filtered" :key="row.id">
         <view class="row-no">{{row.rowNo}}</view>

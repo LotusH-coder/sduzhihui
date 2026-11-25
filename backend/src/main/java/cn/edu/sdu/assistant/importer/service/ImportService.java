@@ -198,11 +198,22 @@ public class ImportService {
             parsed.put("ocrConfigured", false);
             return List.of(insert(batch, 1, "IMAGE", "TEXT", raw, parsed, "NEEDS_OCR"));
         }
-        String text = ocr.recognize(java.nio.file.Path.of(file.getStoragePath()));
-        // 课表图片：先尝试把 OCR 文本结构化为课程候选，识别成功则直接生成课表候选
+        java.nio.file.Path imagePath = java.nio.file.Path.of(file.getStoragePath());
+        // Windows OCR 同时返回词级坐标，网格课表可直接按列还原；Tesseract 只提供纯文本
+        OcrLayout layout = ocr.layoutSupported() ? ocr.recognizeLayout(imagePath) : null;
+        String text = layout != null ? layout.text() : ocr.recognize(imagePath);
+        // 课表图片：优先按列还原表格，失败再尝试文本行结构化，最后回退整段文本
         if (List.of("AUTO", "COURSE_SCHEDULE", "LAB_SCHEDULE").contains(batch.getImportType())) {
             String semester = ImageScheduleTextParser.detectSemester(text, LocalDate.now());
-            List<CourseScheduleCandidate> scheduleRows = ImageScheduleTextParser.tryParse(text, semester);
+            List<CourseScheduleCandidate> scheduleRows = List.of();
+            if (layout != null) {
+                try {
+                    scheduleRows = ImageGridScheduleParser.tryParse(layout, semester);
+                } catch (RuntimeException ignored) {
+                    scheduleRows = List.of();
+                }
+            }
+            if (scheduleRows.isEmpty()) scheduleRows = ImageScheduleTextParser.tryParse(text, semester);
             if (!scheduleRows.isEmpty()) {
                 batch.setDetectedType("COURSE_SCHEDULE");
                 List<DataImportCandidate> out = new ArrayList<>();
