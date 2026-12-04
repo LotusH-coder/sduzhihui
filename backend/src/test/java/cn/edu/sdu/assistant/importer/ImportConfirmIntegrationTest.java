@@ -35,6 +35,7 @@ import java.time.LocalTime;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -378,5 +379,105 @@ class ImportConfirmIntegrationTest {
         BusinessException denied = assertThrows(BusinessException.class,
                 () -> service.confirmSchedule(aScheduleCand.getId(), scheduleEdit("2025-2026-1")));
         assertTrue(denied.getMessage().contains("导入记录不存在"));
+    }
+    // ===== 实验课导入用例（对应日程页「实验课」视图进入导入） =====
+
+    /** 实验安排表的候选带 scheduleType=LAB_CLASS，确认后课表记录必须是实验课 */
+    @Test
+    void 确认实验课候选会写入LAB_CLASS类型() throws Exception {
+        DataImportCandidate candidate = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+
+        CourseSchedule schedule = service.confirmSchedule(candidate.getId(), labScheduleEdit("2025-2026-1"));
+
+        assertEquals("LAB_CLASS", schedule.getScheduleType());
+        assertEquals(1, schedule.getWeekday());
+        assertEquals(LocalTime.of(8, 0), schedule.getStartTime());
+        assertEquals(LocalTime.of(10, 0), schedule.getEndTime());
+        assertEquals("203-204", schedule.getLocation());
+
+        Course course = courses.selectById(schedule.getCourseId());
+        assertNotNull(course);
+        assertEquals("数据库系统课程设计", course.getCourseName());
+        assertEquals(studentId, course.getUserId());
+
+        assertEquals("CONFIRMED", candidates.selectById(candidate.getId()).getStatus());
+    }
+
+    /** 实验课与普通课程可以共存，且 scheduleType 各自独立 */
+    @Test
+    void 同一门课的普通课与实验课是两条独立排课() throws Exception {
+        DataImportCandidate courseCand = insertCandidate(batch, "COURSE_SCHEDULE", "{}");
+        DataImportCandidate labCand = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+
+        CourseSchedule normal = service.confirmSchedule(courseCand.getId(), scheduleEdit("2025-2026-1"));
+        CourseSchedule lab = service.confirmSchedule(labCand.getId(), labScheduleEdit("2025-2026-1"));
+
+        assertNotNull(normal.getId());
+        assertNotNull(lab.getId());
+        assertEquals("COURSE", normal.getScheduleType());
+        assertEquals("LAB_CLASS", lab.getScheduleType());
+        assertNotEquals(normal.getId(), lab.getId());
+    }
+
+    /** 实验课候选若前端传了 scheduleType=COURSE（旧数据/误传），以传入值为准，不静默改写 */
+    @Test
+    void 实验课候选传入COURSE时按传入值写入() throws Exception {
+        DataImportCandidate candidate = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+
+        CourseScheduleCandidate asCourse = new CourseScheduleCandidate("2025-2026-1", 2, "14:00", "15:50",
+                "实验楼405", "计算机网络实验", "软件24.2班", "9-16周", "刘洋", "COURSE", null);
+        CourseSchedule schedule = service.confirmSchedule(candidate.getId(), asCourse);
+
+        assertEquals("COURSE", schedule.getScheduleType());
+        assertEquals(2, schedule.getWeekday());
+    }
+
+    /** 实验课候选缺课程名或星期时拒绝写入，不产生脏数据 */
+    @Test
+    void 实验课候选缺少必填字段时拒绝写入() {
+        DataImportCandidate noName = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+        CourseScheduleCandidate blank = new CourseScheduleCandidate("2025-2026-1", 1, "08:00", "10:00",
+                "203-204", "  ", "", "1周", "闫中敏", "LAB_CLASS", null);
+        BusinessException e1 = assertThrows(BusinessException.class,
+                () -> service.confirmSchedule(noName.getId(), blank));
+        assertTrue(e1.getMessage().contains("课程名称和星期"));
+
+        DataImportCandidate noWeekday = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+        CourseScheduleCandidate noDay = new CourseScheduleCandidate("2025-2026-1", null, "08:00", "10:00",
+                "203-204", "数据库系统课程设计", "", "1周", "闫中敏", "LAB_CLASS", null);
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> service.confirmSchedule(noWeekday.getId(), noDay));
+        assertTrue(e2.getMessage().contains("课程名称和星期"));
+    }
+
+    /** 同一实验课候选重复确认会被拒绝，不会重复写入课表 */
+    @Test
+    void 重复确认同一实验课候选会被拒绝() throws Exception {
+        DataImportCandidate candidate = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+        service.confirmSchedule(candidate.getId(), labScheduleEdit("2025-2026-1"));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.confirmSchedule(candidate.getId(), labScheduleEdit("2025-2026-1")));
+        assertTrue(error.getMessage().contains("已经确认"));
+    }
+
+    /** 实验课学期为空时兜底当前学期，避免写入后在周视图按学期查不到 */
+    @Test
+    void 实验课学期为空时兜底当前学期() throws Exception {
+        DataImportCandidate candidate = insertCandidate(batch, "LAB_SCHEDULE", "{}");
+        CourseScheduleCandidate noSemester = new CourseScheduleCandidate(null, 1, "08:00", "10:00",
+                "203-204", "数据库系统课程设计", "", "1周", "闫中敏", "LAB_CLASS", null);
+
+        CourseSchedule schedule = service.confirmSchedule(candidate.getId(), noSemester);
+
+        Course course = courses.selectById(schedule.getCourseId());
+        assertNotNull(course.getSemester());
+        assertTrue(course.getSemester().matches("^\\d{4}-\\d{4}-[12]$"),
+                "学期应兜底为 yyyy-yyyy-n 格式，实际=" + course.getSemester());
+    }
+
+    private CourseScheduleCandidate labScheduleEdit(String semester) {
+        return new CourseScheduleCandidate(semester, 1, "08:00", "10:00", "203-204",
+                "数据库系统课程设计", "软件24.1班,软件24.2班", "1周", "闫中敏,王诚梅", "LAB_CLASS", null);
     }
 }

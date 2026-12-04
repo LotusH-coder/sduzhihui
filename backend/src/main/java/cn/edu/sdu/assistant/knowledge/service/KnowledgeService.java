@@ -203,18 +203,25 @@ public class KnowledgeService {
         Long userId = UserContext.requireUserId();
         String sanitized = KnowledgeSnippets.sanitizeBooleanQuery(question);
         if (sanitized.isBlank()) throw new BusinessException("请输入有效的问题");
-        // 先整句搜索（content_text LIKE 兜底保证无标点中文也能命中），未命中时按关键词降级重试。
+        // 先整句搜索（content_text LIKE 兜底保证无标点中文也能命中），未命中时按多词组扩展逐项检索并合并去重。
         List<KnowledgeSearchRow> rows = documents.search(userId, sanitized, null, null, null, null, 0, ASK_SOURCE_LIMIT);
+        String hitQuery = sanitized;
         if (rows.isEmpty()) {
-            for (String term : KnowledgeSnippets.questionTerms(question).stream().limit(2).toList()) {
-                rows = documents.search(userId, term, null, null, null, null, 0, ASK_SOURCE_LIMIT);
-                if (!rows.isEmpty()) break;
+            java.util.LinkedHashMap<Long, KnowledgeSearchRow> merged = new java.util.LinkedHashMap<>();
+            for (String term : KnowledgeSnippets.expandQuestionTerms(question)) {
+                List<KnowledgeSearchRow> found = documents.search(userId, term, null, null, null, null, 0, ASK_SOURCE_LIMIT);
+                if (found.isEmpty()) continue;
+                for (KnowledgeSearchRow row : found) merged.putIfAbsent(row.getId(), row);
+                hitQuery = term;
+                if (merged.size() >= ASK_SOURCE_LIMIT) break;
             }
+            rows = new java.util.ArrayList<>(merged.values());
         }
         if (rows.isEmpty()) {
             return new KnowledgeAskResult(question, false,
                     "未在知识库中找到与该问题相关的资料。可先在「添加资料」上传课件或笔记后再试。", List.of());
         }
+        final String finalHitQuery = hitQuery;
         List<Long> attachmentIds = rows.stream().map(KnowledgeSearchRow::getAttachmentId).filter(Objects::nonNull).toList();
         Map<Long, String> fileNames = attachmentIds.isEmpty() ? Map.of()
                 : attachments.selectBatchIds(attachmentIds).stream()
@@ -223,7 +230,7 @@ public class KnowledgeService {
                 .map(row -> new KnowledgeAnswerSource(row.getId(), row.getTitle(),
                         KnowledgeSnippets.snippet(
                                 row.getContentText() == null ? row.getSummary() : row.getContentText(),
-                                sanitized, SNIPPET_LENGTH),
+                                finalHitQuery, SNIPPET_LENGTH),
                         row.getAttachmentId(), row.getAttachmentId() == null ? null : fileNames.get(row.getAttachmentId()),
                         row.getIndexStatus()))
                 .toList();

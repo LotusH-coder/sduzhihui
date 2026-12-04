@@ -10,6 +10,9 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -88,6 +91,96 @@ public class AiInformationExtractor {
 
     private String limit(String value, int max) {
         return value.length() <= max ? value : value.substring(0, max);
+    }
+
+    /**
+     * 自动为一条信息生成 2-5 个标签。
+     * 规则：先用关键词匹配快速打基础标签；配置了 AI 时再让 AI 补充/修正。
+     * 返回的标签名都 trim 过，已过滤空串和重复。
+     */
+    public List<String> extractTags(String title, String content, String category) {
+        List<String> tags = new ArrayList<>();
+        String text = (title == null ? "" : title) + " " + (content == null ? "" : content);
+        String lower = text.toLowerCase(Locale.ROOT);
+        // 1) category 兜底标签
+        if (category != null && !category.isBlank()) tags.add(normalizeCategoryToTag(category));
+        // 2) 关键词匹配打标签（快，0 token 消耗）
+        if (lower.contains("招聘") || lower.contains("诚聘") || lower.contains("岗位")) tags.add("招聘");
+        if (lower.contains("讲座") || lower.contains("报告") || lower.contains("论坛")) tags.add("讲座");
+        if (lower.contains("比赛") || lower.contains("大赛") || lower.contains("竞赛") || lower.contains("程序设计")) tags.add("竞赛");
+        if (lower.contains("报名") || lower.contains("申请") || lower.contains("填报")) tags.add("报名");
+        if (lower.contains("奖学金") || lower.contains("助学金") || lower.contains("资助")) tags.add("奖学金");
+        if (lower.contains("截止") || lower.contains("ddl") || lower.contains("deadline")) tags.add("截止日期");
+        if (lower.contains("实习") || lower.contains("暑期实践")) tags.add("实习");
+        if (lower.contains("考试") || lower.contains("期末") || lower.contains("补考")) tags.add("考试");
+        if (lower.contains("培训") || lower.contains("训练营") || lower.contains("课程")) tags.add("培训");
+        if (lower.contains("会议") || lower.contains("党委") || lower.contains("支部")) tags.add("会议");
+        if (lower.contains("招生") || lower.contains("专业") || lower.contains("微专业")) tags.add("招生");
+        // 3) AI 补充（若可用）：让 AI 基于全文挑 2-3 个领域标签
+        if (configured() && (title != null || content != null)) {
+            try {
+                String prompt = """
+                        你是校园信息标签助手。只输出 JSON 数组，不要解释。
+                        从候选标签里挑 2-4 个最贴合的，或自己创建合理标签（中文，2-6 字）。
+                        候选：招聘、讲座、竞赛、报名、奖学金、截止日期、实习、考试、培训、会议、招生、活动、重要、通知。
+                        只返回 ["标签1","标签2"] 这样的 JSON 数组。
+                        标题：%s
+                        正文（前 800 字）：%s
+                        """.formatted(title == null ? "" : title, limit(content == null ? "" : content, 800));
+                Optional<String> reply = ai.chatJson("你只输出合法 JSON 数组。", prompt, 400);
+                if (reply.isPresent()) {
+                    List<String> aiTags = parseStringArray(reply.get());
+                    for (String t : aiTags) {
+                        String trimmed = t == null ? "" : t.trim();
+                        if (!trimmed.isBlank() && trimmed.length() <= 10 && !tags.contains(trimmed)) {
+                            tags.add(trimmed);
+                        }
+                        if (tags.size() >= 5) break;
+                    }
+                }
+            } catch (Exception e) {
+                log.debug("AI 标签补充跳过：{}", e.getMessage());
+            }
+        }
+        // 去重 + 截断
+        List<String> dedup = new ArrayList<>();
+        for (String t : tags) {
+            String trimmed = t.trim();
+            if (!trimmed.isBlank() && !dedup.contains(trimmed)) dedup.add(trimmed);
+            if (dedup.size() >= 5) break;
+        }
+        return dedup;
+    }
+
+    /** category 枚举 → 友好标签名。未命中则原样返回。 */
+    private String normalizeCategoryToTag(String category) {
+        return switch (category.toUpperCase(Locale.ROOT)) {
+            case "RECRUIT" -> "招聘";
+            case "LECTURE" -> "讲座";
+            case "COMPETITION" -> "竞赛";
+            case "SCHOLARSHIP" -> "奖学金";
+            case "TRAINING" -> "培训";
+            case "MEETING" -> "会议";
+            case "VOLUNTEER" -> "志愿";
+            case "ACADEMIC" -> "学术";
+            case "NOTICE" -> "通知";
+            default -> category;
+        };
+    }
+
+    private List<String> parseStringArray(String content) {
+        try {
+            int start = content.indexOf('[');
+            int end = content.lastIndexOf(']');
+            if (start < 0 || end <= start) return List.of();
+            JsonNode node = json.readTree(content.substring(start, end + 1));
+            if (!node.isArray()) return List.of();
+            List<String> out = new ArrayList<>();
+            for (JsonNode n : node) out.add(n.asText());
+            return out;
+        } catch (Exception e) {
+            return List.of();
+        }
     }
 
     public record AiResult(ExtractedInformation info, String rawJson) {

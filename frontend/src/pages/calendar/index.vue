@@ -20,8 +20,8 @@ const showEdit = ref(false)
 const editing = ref<CalendarEvent | null>(null)
 const courseInfo = ref<TimelineItem | null>(null)
 const hoverCard = ref<{ item: TimelineItem; left: number; top: number } | null>(null)
-const eventTypes = ['PERSONAL', 'DEADLINE', 'INFORMATION', 'COURSE', 'LAB_CLASS', 'EXPERIMENT']
-const eventTypeLabels: Record<string, string> = { PERSONAL: '个人', DEADLINE: '截止', INFORMATION: '信息', COURSE: '课程', LAB_CLASS: '实验课', EXPERIMENT: '实验任务' }
+const eventTypes = ['PERSONAL', 'DEADLINE', 'INFORMATION', 'COURSE', 'LAB_CLASS']
+const eventTypeLabels: Record<string, string> = { PERSONAL: '个人', DEADLINE: '截止', INFORMATION: '信息', COURSE: '课程', LAB_CLASS: '实验课' }
 
 const slots = [
   { label: '1', range: '08:00–10:00', start: 8, end: 10 },
@@ -56,8 +56,7 @@ const visibleItems = computed(() =>
   items.value.filter((i) => {
     if (filter.value === 'ALL') return true
     if (filter.value === 'COURSE') return i.itemType === 'COURSE'
-    if (filter.value === 'LAB') return i.itemType === 'LAB_CLASS'
-    return i.itemType.includes('EXPERIMENT')
+    return i.itemType === 'LAB_CLASS'
   }),
 )
 
@@ -172,7 +171,8 @@ async function loadEvents() {
 }
 
 function changeWeek(delta: number) { week.value = Math.min(totalWeeks.value, Math.max(1, week.value + delta)) }
-function openImport() { uni.navigateTo({ url: '/pages/import/index' }) }
+/** 带着当前视图的上下文进入导入页：实验课视图导入的实验记录默认按实验课写入 */
+function openImport() { const hint = filter.value === 'LAB' ? '?type=LAB_SCHEDULE' : ''; uni.navigateTo({ url: `/pages/import/index${hint}` }) }
 function manageExperiments() { uni.navigateTo({ url: '/pages/experiment/index' }) }
 
 function openAdd() {
@@ -307,7 +307,7 @@ onMounted(bootstrap)
       <button @click="changeWeek(1)">›</button>
     </view>
     <view class="filters">
-      <button v-for="f in [['ALL', '全部'], ['COURSE', '课程'], ['LAB', '实验课'], ['EXPERIMENT', '实验任务']]" :key="f[0]" :class="{ active: filter === f[0] }" :title="filter === f[0] && f[0] !== 'ALL' ? '再次点击取消筛选' : ''" @click="filter = filter === f[0] ? 'ALL' : f[0]">{{ f[1] }}</button>
+      <button v-for="f in [['ALL', '全部'], ['COURSE', '课程'], ['LAB', '实验课']]" :key="f[0]" :class="{ active: filter === f[0] }" :title="filter === f[0] && f[0] !== 'ALL' ? '再次点击取消筛选' : ''" @click="filter = filter === f[0] ? 'ALL' : f[0]">{{ f[1] }}</button>
     </view>
     <view class="legend">
       <span class="dot course"></span>课程<span class="dot lab"></span>实验课<span class="dot deadline"></span>截止

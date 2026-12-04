@@ -163,6 +163,25 @@ export function uploadKnowledge(filePath:string,meta:KnowledgeMetaPayload):Promi
   const qs=Object.entries(meta).filter(([,v])=>v!==undefined&&v!==null&&v!=='').map(([k,v])=>`${k}=${encodeURIComponent(String(v))}`).join('&')
   return new Promise((resolve,reject)=>uni.uploadFile({url:`${import.meta.env.VITE_API_BASE_URL||'/api'}/knowledge/upload${qs?'?'+qs:''}`,filePath,name:'file',header:{Authorization:`Bearer ${token}`},success:r=>{try{const body=JSON.parse(r.data);body.code===0?resolve(body.data):reject(new Error(body.message))}catch{reject(new Error('上传响应解析失败'))}},fail:reject}))
 }
+/** 解析 Content-Disposition 文件名：优先 RFC5987 filename*=UTF-8''，再回退 filename，兼容 RFC2047 编码词 */
+function parseContentDispositionName(disposition:string, fallback:string):string {
+  const utf8=disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if(utf8){ try{ return decodeURIComponent(utf8[1].trim().replace(/^"|"$/g,'')) }catch{ /* 继续尝试 */ } }
+  const plain=disposition.match(/filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;]+)/i)
+  if(plain){
+    const raw=(plain[1]||plain[2]||'').trim()
+    const rfc=raw.match(/^=\?UTF-8\?([QB])\?([^?]+)\?=$/i)
+    if(rfc){ try{
+      if(rfc[1].toUpperCase()==='B') return new TextDecoder('utf-8').decode(Uint8Array.from(atob(rfc[2]),c=>c.charCodeAt(0)))
+      const q=rfc[2];const bytes:number[]=[]
+      for(let i=0;i<q.length;i++){ if(q[i]==='_')bytes.push(0x20);else if(q[i]==='='&&i+2<q.length){bytes.push(parseInt(q.slice(i+1,i+3),16));i+=2}else bytes.push(q.charCodeAt(i)&0xff) }
+      return new TextDecoder('utf-8').decode(new Uint8Array(bytes))
+    }catch{ /* 原样返回 */ } }
+    try{ return decodeURIComponent(raw) }catch{ return raw }
+  }
+  return fallback
+}
+
 export function downloadKnowledge(attachmentId:number):Promise<void>{
   const token=uni.getStorageSync('access_token')
   // #ifdef H5
@@ -173,9 +192,10 @@ export function downloadKnowledge(attachmentId:number):Promise<void>{
     xhr.setRequestHeader('Authorization',`Bearer ${token}`)
     xhr.onload=()=>{ if(xhr.status!==200){reject(new Error('下载失败'));return}
       const disposition=xhr.getResponseHeader('Content-Disposition')||''
-      const match=disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/)
-      const utf8Name=match?decodeURIComponent(match[1].replace(/"/g,'')):`file-${attachmentId}`
-      const blob=new Blob([xhr.response])
+      const utf8Name=parseContentDispositionName(disposition,`file-${attachmentId}`)
+      // 下载也带 MIME：部分浏览器按 blob 类型判断，缺省 text/plain 会影响 .pdf/.docx 的默认打开方式
+      const mime=xhr.getResponseHeader('Content-Type')||'application/octet-stream'
+      const blob=new Blob([xhr.response],{type:mime})
       const url=URL.createObjectURL(blob)
       const a=document.createElement('a');a.href=url;a.download=utf8Name;document.body.appendChild(a);a.click();a.remove()
       URL.revokeObjectURL(url);resolve()
@@ -188,23 +208,41 @@ export function downloadKnowledge(attachmentId:number):Promise<void>{
   return new Promise((resolve,reject)=>uni.downloadFile({url:`${import.meta.env.VITE_API_BASE_URL||'/api'}/files/${attachmentId}/download`,header:{Authorization:`Bearer ${token}`},success:()=>resolve(),fail:reject}))
   // #endif
 }
-/** 在线预览：拉取 inline 文件流并在新窗口展示（图片/PDF/文本浏览器可直接呈现） */
+/** 在线预览：图片/PDF/文本在新窗口直接展示；Word/Excel 浏览器无法 inline 渲染，改为带正确文件名下载并在新窗提示 */
 export function previewFile(attachmentId:number):Promise<void>{
   const token=uni.getStorageSync('access_token')
   // #ifdef H5
   return new Promise((resolve,reject)=>{
+    // 关键：弹窗必须在用户手势同步栈内打开，放到 xhr.onload 里会被浏览器弹窗拦截导致"预览失败"
+    const win=window.open('', '_blank')
     const xhr=new XMLHttpRequest()
     xhr.open('GET',`${import.meta.env.VITE_API_BASE_URL||'/api'}/files/${attachmentId}/preview`)
     xhr.responseType='arraybuffer'
     xhr.setRequestHeader('Authorization',`Bearer ${token}`)
-    xhr.onload=()=>{ if(xhr.status!==200){reject(new Error('预览失败'));return}
-      const blob=new Blob([xhr.response])
+    xhr.onload=()=>{ if(xhr.status!==200){ if(win){win.document.write('<p>预览失败，请稍后重试</p>');win.document.close()} reject(new Error('预览失败'));return }
+      const rawMime=xhr.getResponseHeader('Content-Type')||'application/octet-stream'
+      const mime=rawMime.split(';')[0].trim().toLowerCase()
+      const disposition=xhr.getResponseHeader('Content-Disposition')||''
+      const fileName=parseContentDispositionName(disposition,`file-${attachmentId}`)
+      // 浏览器可 inline 渲染的类型：图片 / PDF / 纯文本 / Markdown / HTML / JSON
+      const inlineable=mime.startsWith('image/')||mime==='application/pdf'
+        ||mime.startsWith('text/')||mime==='application/json'
+      if(inlineable){
+        const blob=new Blob([xhr.response],{type:rawMime})
+        const url=URL.createObjectURL(blob)
+        if(win){win.location.href=url;setTimeout(()=>URL.revokeObjectURL(url),60000)}
+        else window.open(url,'_blank')
+        resolve();return
+      }
+      // Word/Excel 等二进制办公文档：浏览器无法 inline 展示，下载并在新窗给出明确提示
+      const blob=new Blob([xhr.response],{type:rawMime||'application/octet-stream'})
       const url=URL.createObjectURL(blob)
-      window.open(url,'_blank')
+      const a=document.createElement('a');a.href=url;a.download=fileName;document.body.appendChild(a);a.click();a.remove()
       setTimeout(()=>URL.revokeObjectURL(url),60000)
+      if(win){win.document.write(`<p>${escapeHtml(fileName)} 是办公文档，浏览器无法在线预览，已开始下载，请用 Office/WPS 打开。</p>`);win.document.close()}
       resolve()
     }
-    xhr.onerror=()=>reject(new Error('预览失败'))
+    xhr.onerror=()=>{ if(win){win.document.write('<p>预览失败，网络异常</p>');win.document.close()} reject(new Error('预览失败')) }
     xhr.send()
   })
   // #endif
@@ -212,6 +250,7 @@ export function previewFile(attachmentId:number):Promise<void>{
   return new Promise((resolve,reject)=>uni.downloadFile({url:`${import.meta.env.VITE_API_BASE_URL||'/api'}/files/${attachmentId}/preview`,header:{Authorization:`Bearer ${token}`},success:()=>resolve(),fail:reject}))
   // #endif
 }
+function escapeHtml(s:string):string{ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] as string)) }
 function downloadXlsx(path:string,fallbackName:string):Promise<void>{
   const token=uni.getStorageSync('access_token')
   const url=`${import.meta.env.VITE_API_BASE_URL||'/api'}${path}`

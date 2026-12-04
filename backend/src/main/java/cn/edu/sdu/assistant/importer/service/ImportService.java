@@ -62,6 +62,7 @@ public class ImportService {
     private final CollegeMapper colleges;
     private final CollegeService collegeService;
     private final UserMapper users;
+    private final cn.edu.sdu.assistant.semester.mapper.SemesterMapper semesterMapper;
 
     public Map<String, Object> capabilities() {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -168,9 +169,19 @@ public class ImportService {
                 batches.updateById(batch);
                 return out;
             }
-            batch.setDetectedType(results.stream().anyMatch(r -> "LAB_SCHEDULE".equals(r.tableType())) ? "LAB_SCHEDULE" : "COURSE_SCHEDULE");
+            // 表头自动识别优先；用户从「实验课」视图进入且自动判为普通课程时，按用户意图覆盖
+            boolean detectedLab = results.stream().anyMatch(r -> "LAB_SCHEDULE".equals(r.tableType()));
+            boolean asLab = labRequested(batch) || detectedLab;
+            batch.setDetectedType(asLab ? "LAB_SCHEDULE" : "COURSE_SCHEDULE");
             for (ScheduleTableParser.SheetResult result : results) {
-                for (ScheduleTableParser.ParsedRow row : result.rows()) out.add(insert(batch, row));
+                for (ScheduleTableParser.ParsedRow row : result.rows()) {
+                    if (asLab && !"LAB_SCHEDULE".equals(row.candidateType())) {
+                        out.add(insert(batch, row.rowNo(), row.sheetName(), "LAB_SCHEDULE", row.raw(),
+                                asLabClass(row.candidate()), row.status()));
+                    } else {
+                        out.add(insert(batch, row));
+                    }
+                }
             }
         }
         return out;
@@ -180,6 +191,25 @@ public class ImportService {
         String text;
         try (PDDocument document = Loader.loadPDF(file.getBytes())) {
             text = new PDFTextStripper().getText(document).trim();
+        }
+        // PDF 课表：先尝试按文本行结构化为课程候选（与图片 OCR 文本共用同一解析器）；
+        // 只有解析不出完整课程时才退回整段 TEXT 候选，避免生成无法确认的文本记录。
+        if (List.of("AUTO", "COURSE_SCHEDULE", "LAB_SCHEDULE").contains(batch.getImportType())) {
+            String semester = ImageScheduleTextParser.detectSemester(text, LocalDate.now());
+            List<CourseScheduleCandidate> scheduleRows = ImageScheduleTextParser.tryParse(text, semester);
+            if (!scheduleRows.isEmpty()) {
+                // 用户从「实验课」视图进入时，PDF 解析出的记录按实验课写入
+                boolean asLab = labRequested(batch);
+                batch.setDetectedType(asLab ? "LAB_SCHEDULE" : "COURSE_SCHEDULE");
+                List<DataImportCandidate> out = new ArrayList<>();
+                int rowNo = 1;
+                for (CourseScheduleCandidate candidate : scheduleRows) {
+                    Map<String, Object> lineRaw = new LinkedHashMap<>();
+                    lineRaw.put("text", candidate.rawText() == null ? "" : candidate.rawText());
+                    out.add(insert(batch, rowNo++, "", asLab ? "LAB_SCHEDULE" : "COURSE_SCHEDULE", lineRaw, fixedCandidate(candidate, batch), "PENDING"));
+                }
+                return out;
+            }
         }
         Map<String, Object> raw = new LinkedHashMap<>();
         raw.put("text", text);
@@ -215,13 +245,16 @@ public class ImportService {
             }
             if (scheduleRows.isEmpty()) scheduleRows = ImageScheduleTextParser.tryParse(text, semester);
             if (!scheduleRows.isEmpty()) {
-                batch.setDetectedType("COURSE_SCHEDULE");
+                // 用户从「实验课」视图进入导入时，把图片解析出的记录一律标为实验课
+                boolean asLab = "LAB_SCHEDULE".equals(batch.getImportType());
+                batch.setDetectedType(asLab ? "LAB_SCHEDULE" : "COURSE_SCHEDULE");
                 List<DataImportCandidate> out = new ArrayList<>();
                 int rowNo = 1;
                 for (CourseScheduleCandidate candidate : scheduleRows) {
+                    CourseScheduleCandidate fixed = asLab ? asLabClass(candidate) : candidate;
                     Map<String, Object> lineRaw = Map.of("fileName", file.getOriginalName(),
                             "line", candidate.rawText() == null ? "" : candidate.rawText());
-                    out.add(insert(batch, rowNo++, "", "COURSE_SCHEDULE", lineRaw, candidate, "PENDING"));
+                    out.add(insert(batch, rowNo++, "", asLab ? "LAB_SCHEDULE" : "COURSE_SCHEDULE", lineRaw, fixed, "PENDING"));
                 }
                 return out;
             }
@@ -233,6 +266,22 @@ public class ImportService {
         return List.of(insert(batch, 1, "IMAGE", "TEXT", raw, parsed, text.isBlank() ? "NEEDS_REVIEW" : "PENDING"));
     }
 
+    /** 当前批次是否被显式指定为实验课导入（前端从日程页「实验课」视图进入时传入） */
+    private boolean labRequested(DataImportBatch batch) {
+        return "LAB_SCHEDULE".equals(batch.getImportType());
+    }
+
+    /** 按导入模式修正候选类型：实验课模式强转为 LAB_CLASS，否则原样返回 */
+    private CourseScheduleCandidate fixedCandidate(CourseScheduleCandidate c, DataImportBatch batch) {
+        return labRequested(batch) ? asLabClass(c) : c;
+    }
+
+    /** 把课程候选复制为实验课：scheduleType 改为 LAB_CLASS */
+    private CourseScheduleCandidate asLabClass(CourseScheduleCandidate c) {
+        return new CourseScheduleCandidate(c.semester(), c.weekday(), c.startTime(), c.endTime(),
+                c.location(), c.courseName(), c.classNames(), c.weeks(), c.weekType(),
+                c.teachers(), "LAB_CLASS", c.rawText());
+    }
     /** 学生名单解析：仅管理员可用，只解析不写库；学院未知的行标记为需补充 */
     private List<DataImportCandidate> parseRoster(Workbook workbook, DataImportBatch batch,
                                                   DataFormatter formatter) throws Exception {
@@ -346,25 +395,28 @@ public class ImportService {
     public CourseSchedule confirmSchedule(Long candidateId, CourseScheduleCandidate edited) throws Exception {
         DataImportCandidate candidate = candidates.selectById(candidateId);
         if (candidate == null || !UserContext.requireUserId().equals(candidate.getUserId())) throw new BusinessException("导入记录不存在");
-        if (!List.of("COURSE_SCHEDULE", "LAB_SCHEDULE").contains(candidate.getCandidateType())) {
+        // TEXT 候选（PDF/截图整段文字）允许人工填写后写入课表；确认后不锁死，可继续录入下一条
+        boolean draft = "TEXT".equals(candidate.getCandidateType());
+        if (!draft && !List.of("COURSE_SCHEDULE", "LAB_SCHEDULE").contains(candidate.getCandidateType())) {
             throw new BusinessException("该记录不是课表记录，请在对应模块中确认");
         }
-        if ("CONFIRMED".equals(candidate.getStatus())) throw new BusinessException("该记录已经确认");
+        if (!draft && "CONFIRMED".equals(candidate.getStatus())) throw new BusinessException("该记录已经确认");
         CourseScheduleCandidate data = edited == null ? json.readValue(candidate.getParsedJson(), CourseScheduleCandidate.class) : edited;
         if (data.weekday() == null || data.weekday() < 1 || data.weekday() > 7 || data.courseName() == null || data.courseName().isBlank()) {
             throw new BusinessException("请补全课程名称和星期");
         }
+        String semester = normalizeSemester(data.semester());
         Course course = courses.selectOne(Wrappers.<Course>lambdaQuery()
                 .eq(Course::getUserId, candidate.getUserId())
                 .eq(Course::getCourseName, data.courseName().trim())
-                .eq(Course::getSemester, data.semester())
+                .eq(Course::getSemester, semester)
                 .last("LIMIT 1"));
         if (course == null) {
             course = new Course();
             course.setUserId(candidate.getUserId());
             course.setCourseName(data.courseName().trim());
             course.setTeacher(data.teachers());
-            course.setSemester(data.semester());
+            course.setSemester(semester);
             courses.insert(course);
         }
         LocalTime start = parseTime(data.startTime());
@@ -386,10 +438,53 @@ public class ImportService {
             schedule.setLocation(data.location());
             schedules.insert(schedule);
         }
+        if (draft) {
+            // 文本候选是"可反复录入的草稿"：保留 OCR 原文，记录已写入的条数，状态仍为 PENDING
+            Map<String, Object> parsed = new LinkedHashMap<>();
+            parsed.put("text", textOf(candidate));
+            int written = writtenCount(candidate) + 1;
+            parsed.put("writtenCount", written);
+            parsed.put("sourceType", "PDF_TEXT");
+            candidate.setParsedJson(json.writeValueAsString(parsed));
+            candidates.updateById(candidate);
+            return schedule;
+        }
         candidate.setParsedJson(json.writeValueAsString(data));
         candidate.setStatus("CONFIRMED");
         candidates.updateById(candidate);
         return schedule;
+    }
+
+    /** 从文本候选的 parsedJson 中取出 OCR 原文 */
+    private String textOf(DataImportCandidate candidate) {
+        try {
+            Map<?, ?> parsed = json.readValue(candidate.getParsedJson(), Map.class);
+            Object text = parsed.get("text");
+            return text == null ? "" : String.valueOf(text);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 文本候选累计已写入课表的条数 */
+    private int writtenCount(DataImportCandidate candidate) {
+        try {
+            Map<?, ?> parsed = json.readValue(candidate.getParsedJson(), Map.class);
+            Object count = parsed.get("writtenCount");
+            return count == null ? 0 : Integer.parseInt(String.valueOf(count));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** 学期为空时兜底当前学期，避免课程写入后在周视图按学期查不到 */
+    private String normalizeSemester(String semester) {
+        if (semester != null && !semester.isBlank()) return semester.trim();
+        cn.edu.sdu.assistant.semester.entity.Semester current = semesterMapper.selectOne(
+                Wrappers.<cn.edu.sdu.assistant.semester.entity.Semester>lambdaQuery()
+                        .eq(cn.edu.sdu.assistant.semester.entity.Semester::getCurrentFlag, 1).last("LIMIT 1"));
+        if (current == null) return "";
+        return current.getAcademicYear() + "-" + current.getTerm();
     }
 
     @Transactional

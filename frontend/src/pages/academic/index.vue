@@ -32,9 +32,27 @@ const editingId = ref<number | null>(null)
 const gradeError = ref('')
 const showLimited = ref(false)
 
+/** 学期下拉：生成最近若干学年的合法学期 YYYY-(YYYY+1)-1/2 */
+function semesterOptions(): string[] {
+  const today = new Date()
+  const now = today.getFullYear()
+  const start = today.getMonth() >= 7 ? now : now - 1
+  const options: string[] = []
+  for (let year = start + 1; year >= start - 4; year--) {
+    options.push(`${year - 1}-${year}-2`, `${year - 1}-${year}-1`)
+  }
+  return options
+}
+const semesterChoices = semesterOptions()
+function semesterSelectOptions(): string[] {
+  const current = form.value.semester
+  if (current && !semesterChoices.includes(current)) return [current, ...semesterChoices]
+  return semesterChoices
+}
+
 function blankForm(): GradeFormState {
   return {
-    courseCode: '', courseName: '', semester: grades.value[0]?.semester || '', requirementId: null,
+    courseCode: '', courseName: '', semester: grades.value[0]?.semester || semesterChoices[0] || '', requirementId: null,
     credit: null, score: null, gradePoint: null, passed: null, includedInGpa: true, confirmed: true,
   }
 }
@@ -79,6 +97,31 @@ function buildChart(key: string, label: string, color: string, unit: string, ite
 }
 function normalizeCode(value?: string) { return value?.normalize('NFKC').trim().toUpperCase() || '' }
 function number(value?: number | null) { return value === undefined || value === null ? '—' : String(Number(value.toFixed(2))) }
+function round2(value: number) { return Math.round(value * 100) / 100 }
+/** 学校口径：成绩<60为不及格、不计绩点（留空null）；>=60按(成绩-50)/10，保留2位小数。 */
+function scoreToGradePoint(score: number | null): number | null {
+  if (score === null || !Number.isFinite(score)) return null
+  if (score < 60) return null // 不及格不计绩点，留空而非0
+  return round2((score - 50) / 10)
+}
+/** 反向：成绩=绩点×10+50，须落在0-100，越界返回null（由校验提示）。 */
+function gradePointToScore(gp: number | null): number | null {
+  if (gp === null || !Number.isFinite(gp) || gp < 0) return null
+  const score = round2(gp * 10 + 50)
+  return score >= 0 && score <= 100 ? score : null
+}
+/** 成绩输入失焦：填了成绩且绩点为空时自动补绩点。 */
+function onScoreChange() {
+  if (form.value.score !== null && form.value.gradePoint === null) {
+    form.value.gradePoint = scoreToGradePoint(form.value.score)
+  }
+}
+/** 绩点输入失焦：填了绩点且成绩为空时自动补成绩。 */
+function onGradePointChange() {
+  if (form.value.gradePoint !== null && form.value.score === null) {
+    form.value.score = gradePointToScore(form.value.gradePoint)
+  }
+}
 function requirementName(id?: number | null) {
   if (!id) return '未归类'
   return overview.value?.requirements.find(item => item.requirement.id === id)?.requirement.categoryName || '未归类'
@@ -139,6 +182,9 @@ function editGrade(grade: GradeRecord) {
 async function submitGrade() {
   const value = form.value
   gradeError.value = ''
+  // 兜底互算：仅填一项时按学校口径补全另一项（失焦事件已处理，这里覆盖粘贴/脚本场景）
+  if (value.score !== null && value.gradePoint === null) value.gradePoint = scoreToGradePoint(value.score)
+  if (value.gradePoint !== null && value.score === null) value.score = gradePointToScore(value.gradePoint)
   if (!value.courseName.trim()) { gradeError.value = '请填写课程名称'; return }
   if (!/^\d{4}-\d{4}-[12]$/.test(value.semester.trim())) { gradeError.value = '学期格式应为2025-2026-1或2025-2026-2'; return }
   if (value.credit === null || !Number.isFinite(value.credit) || value.credit <= 0) { gradeError.value = '请填写大于0的学分'; return }
@@ -285,7 +331,7 @@ onMounted(refresh)
       <view class="panel-head"><view><h3>{{ editingId ? '编辑真实成绩' : '录入真实成绩' }}</h3><p>请按成绩单填写。通过与否必须人工选择，不会根据60分自动推断。</p></view><text class="close" @click="gradeOpen = false">×</text></view>
       <view class="form-grid">
         <label>课程代码<input v-model="form.courseCode" placeholder="例如 SD03030831，建议填写" /></label>
-        <label>学期<input v-model="form.semester" placeholder="2025-2026-1" /></label>
+        <label>学期<select v-model="form.semester"><option v-for="term in semesterSelectOptions()" :key="term" :value="term">{{ term }}</option></select></label>
         <label class="full">课程名称<input v-model="form.courseName" placeholder="按成绩单原始名称填写" /></label>
         <label>学分<input v-model.number="form.credit" type="number" min="0" step="0.5" placeholder="例如 2.5" /></label>
         <label>课程类别
@@ -294,14 +340,14 @@ onMounted(refresh)
             <option v-for="item in overview?.requirements" :key="item.requirement.id" :value="item.requirement.id">{{ item.requirement.categoryName }}</option>
           </select>
         </label>
-        <label>百分制成绩（可选）<input v-model.number="form.score" type="number" min="0" max="100" step="0.01" placeholder="保留原始分数" /></label>
-        <label>原始绩点（可选）<input v-model.number="form.gradePoint" type="number" min="0" step="0.01" placeholder="不假设为4分制" /></label>
+        <label>百分制成绩（可选）<input v-model.number="form.score" type="number" min="0" max="100" step="0.01" placeholder="保留原始分数" @change="onScoreChange" /></label>
+        <label>原始绩点（可选）<input v-model.number="form.gradePoint" type="number" min="0" step="0.01" placeholder="成绩≥60自动换算(成绩-50)/10，可改" @change="onGradePointChange" /></label>
       </view>
       <view v-if="matchedLimited" class="match-hint">课程代码精确匹配“{{ matchedLimited.courseName }}”，保存时自动归入专业限选课程。</view>
       <view v-else-if="!overview?.plan" class="match-hint warning">尚未选择培养方案，本记录将保持未归类。</view>
       <view class="passed-field"><text>是否通过（必选）</text><view class="choice-row"><button class="choice" :class="{ active: form.passed === true }" @click="form.passed = true">通过</button><button class="choice" :class="{ active: form.passed === false }" @click="form.passed = false">未通过</button></view></view>
       <view class="flag-row"><button class="flag" :class="{ active: form.confirmed }" @click="form.confirmed = !form.confirmed">{{ form.confirmed ? '✓' : '○' }} 已核对真实成绩</button><button class="flag" :class="{ active: form.includedInGpa }" @click="form.includedInGpa = !form.includedInGpa">{{ form.includedInGpa ? '✓' : '○' }} 纳入平均分与原始绩点统计</button></view>
-      <view class="rule-note">成绩和原始绩点均可留空（例如仅记录通过制课程）；留空项目不会进入对应加权分母。</view>
+      <view class="rule-note">成绩与绩点按学校口径互算：成绩&lt;60为不及格、不计绩点（绩点留空）；成绩≥60时绩点=(成绩-50)/10（60→1.0，83→3.3，92→4.2，100→5.0），反向成绩=绩点×10+50。互算值仅自动预填、可手动修改；留空项目不进入对应加权分母。</view>
       <view v-if="gradeError" class="error-line">{{ gradeError }}</view>
       <view class="modal-actions"><button class="ghost" @click="gradeOpen = false">取消</button><button class="primary" :disabled="savingGrade" @click="submitGrade">{{ savingGrade ? '保存中…' : '保存真实记录' }}</button></view>
     </view>

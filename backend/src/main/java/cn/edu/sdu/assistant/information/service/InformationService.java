@@ -162,6 +162,20 @@ public class InformationService {
             if (throwOnDuplicate) throw new BusinessException("已存在同标题的信息，请先在收件箱中找到它");
             return null;
         }
+        // —— 相似度去重（标题/摘要 的 token 集合 Jaccard > 0.7 视为相似） ——
+        List<CampusInformation> recent = informations.selectList(Wrappers.<CampusInformation>lambdaQuery()
+                .eq(CampusInformation::getUserId, userId)
+                .ge(CampusInformation::getCreatedAt, LocalDateTime.now().minusDays(30))
+                .last("LIMIT 50"));
+        List<Long> similarIds = new ArrayList<>();
+        if (!recent.isEmpty()) {
+            Set<String> newTokens = tokens(finalTitle, merged.summary(), content);
+            for (CampusInformation old : recent) {
+                Set<String> oldTokens = tokens(old.getTitle(), old.getSummary(), old.getOriginalContent());
+                double sim = jaccard(newTokens, oldTokens);
+                if (sim >= 0.70) similarIds.add(old.getId());
+            }
+        }
         CampusInformation info = new CampusInformation();
         info.setUserId(userId);
         info.setSourceId(sourceId);
@@ -187,6 +201,11 @@ public class InformationService {
         info.setCreatedAt(LocalDateTime.now());
         info.setUpdatedAt(info.getCreatedAt());
         informations.insert(info);
+        // —— 自动标签（入库后立即打） ——
+        try {
+            List<String> autoTags = aiExtractor.extractTags(finalTitle, content, info.getCategory());
+            for (String tagName : autoTags) addTagInternal(info.getId(), userId, tagName);
+        } catch (Exception ignore) { /* 标签失败不阻塞入库 */ }
         if (notify) {
             notifications.push(userId, "INFORMATION", "新信息：" + info.getTitle(), notificationBody(info),
                     "INFORMATION", info.getId());
@@ -529,5 +548,53 @@ public class InformationService {
 
     public String aiStatus() {
         return aiExtractor.configured() ? "AI 抽取已配置，结果仍需人工确认" : "未配置 AI，使用规则抽取";
+    }
+
+    // ========== 自动标签 & 相似度去重辅助 ==========
+
+    /** 内部加标签：不走用户鉴权（因为是 ingest 内部调用，userId 已确定） */
+    private void addTagInternal(Long informationId, Long userId, String name) {
+        if (name == null || name.isBlank()) return;
+        Tag tag = tags.selectOne(Wrappers.<Tag>lambdaQuery()
+                .eq(Tag::getUserId, userId).eq(Tag::getName, name.trim()).last("LIMIT 1"));
+        if (tag == null) {
+            tag = new Tag();
+            tag.setUserId(userId);
+            tag.setName(name.trim());
+            tag.setColor("#1769e0");
+            tags.insert(tag);
+        }
+        informationTags.link(informationId, tag.getId());
+    }
+
+    /** 从标题 + 摘要 + 正文提取规范化 token 集合（2-gram 单字 + 英文词）。 */
+    private Set<String> tokens(String title, String summary, String content) {
+        String merged = (title == null ? "" : title) + " "
+                + (summary == null ? "" : summary) + " "
+                + (content == null ? "" : content);
+        // 截断正文避免超长
+        if (merged.length() > 4000) merged = merged.substring(0, 4000);
+        Set<String> tokens = new HashSet<>();
+        // 中文 2-gram
+        String chinese = merged.replaceAll("[^\\u4e00-\\u9fff]", "");
+        for (int i = 0; i < chinese.length() - 1; i++) {
+            tokens.add(chinese.substring(i, i + 2));
+        }
+        // 英文/数字词（2+ 字符）
+        for (String word : merged.toLowerCase(Locale.ROOT).split("[^a-z0-9]+")) {
+            if (word.length() >= 2) tokens.add(word);
+        }
+        return tokens;
+    }
+
+    /** Jaccard 相似度：|A∩B| / |A∪B|。任一集合为空返回 0。 */
+    private double jaccard(Set<String> a, Set<String> b) {
+        if (a.isEmpty() || b.isEmpty()) return 0.0;
+        Set<String> intersection = new HashSet<>(a);
+        intersection.retainAll(b);
+        Set<String> union = new HashSet<>(a);
+        union.addAll(b);
+        if (union.isEmpty()) return 0.0;
+        return (double) intersection.size() / union.size();
     }
 }

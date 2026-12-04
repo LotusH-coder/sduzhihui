@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import AppShell from '../../layouts/AppShell.vue'
-import { adminApi, assessmentApi, previewFile } from '../../api'
+import { adminApi, assessmentApi, downloadKnowledge } from '../../api'
 import { useUserStore } from '../../stores/user'
 import type { AdminUserCreatePayload, AdminUserView, AssessmentRecord, AssessmentReviewPendingItem, CollegeView } from '../../types/api'
 
@@ -144,7 +144,8 @@ async function submitReview() {
 }
 
 async function viewEvidence(id: number) {
-  try { await previewFile(id) } catch (error) { toast(error) }
+  // 用户反馈预览不稳定：改为直接下载材料（带正确中文文件名）
+  try { await downloadKnowledge(id); toast('已开始下载材料') } catch (error) { toast(error) }
 }
 function itemName(code: string) { return itemNames.value[code] || code }
 function recordDetail(record: AssessmentRecord) {
@@ -222,7 +223,7 @@ onMounted(loadAll)
           <view class="review-score"><strong>{{ scoreText(item.record.score) }}</strong><small>分</small></view>
           <view class="review-time">{{ timeText(item.record.submittedAt) }}</view>
           <view class="review-actions">
-            <button v-if="item.record.evidenceAttachmentId" class="text-button" @click="viewEvidence(item.record.evidenceAttachmentId)">材料</button>
+            <button v-if="item.record.evidenceAttachmentId" class="text-button" @click="viewEvidence(item.record.evidenceAttachmentId)">下载材料</button>
             <button class="text-button danger" @click="openReview(item, 'REJECTED')">驳回</button>
             <button class="text-button approve" @click="openReview(item, 'APPROVED')">通过</button>
           </view>
@@ -358,19 +359,23 @@ onMounted(loadAll)
   padding: 14px; margin-bottom: 14px; border-radius: var(--r-lg);
   background: var(--surface-2); border: 1px dashed var(--line);
 }
-.create-form input, .create-form select, .toolbar input, .toolbar select {
-  width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: var(--r-md);
+/* uni-app H5 中 <input> 编译为 <uni-input> 包裹层：包裹层必须显式设高，
+   否则内部原生 input 的 height:100% 会塌缩为 0，学号/姓名/搜索框无法点击输入。 */
+.create-form uni-input, .create-form select, .toolbar uni-input, .toolbar select {
+  width: 100%; height: 42px; box-sizing: border-box;
+  padding: 0 14px; border: 1px solid var(--line); border-radius: var(--r-md);
   background: #fff; color: var(--ink); outline: none; transition: border-color var(--t-fast), box-shadow var(--t-fast);
 }
-.create-form input:focus, .create-form select:focus, .toolbar input:focus, .toolbar select:focus {
+.create-form uni-input:focus-within, .create-form select:focus, .toolbar uni-input:focus-within, .toolbar select:focus {
   border-color: var(--primary-400); box-shadow: 0 0 0 3px rgba(23,105,224,.1);
 }
+.create-form uni-input input, .toolbar uni-input input { padding: 0; height: 100%; }
 .create-form .primary {
   padding: 10px 18px; border: 0; border-radius: var(--r-md); background: var(--primary);
   color: #fff; font-weight: 600; cursor: pointer; white-space: nowrap;
 }
 .toolbar { display: flex; gap: 10px; margin-bottom: 14px; }
-.toolbar input { flex: 1; }
+.toolbar uni-input { flex: 1; }
 .toolbar select { width: 200px; flex: none; }
 .toolbar .ghost {
   padding: 10px 18px; border: 1px solid var(--line); border-radius: var(--r-md);

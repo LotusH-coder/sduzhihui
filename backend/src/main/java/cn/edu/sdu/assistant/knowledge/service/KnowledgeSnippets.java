@@ -97,6 +97,34 @@ public final class KnowledgeSnippets {
                 .toList();
     }
 
+    /**
+     * 面向中文模糊/错字问句的多词组扩展：在原有问句词项之外，补充连续子串词组，
+     * 例如「一加一可以等于几」→「一加一可以等于几」「一加一可以等于」「加一可以等于」
+     * 「一加一」「等于」「一加一可以」等，便于分别检索后合并命中。
+     * 仅做字符串切分，不生成任何不存在于原问句的语义，来源仍来自真实资料。
+     */
+    public static List<String> expandQuestionTerms(String question) {
+        LinkedHashSet<String> terms = new LinkedHashSet<>(questionTerms(question));
+        String softened = sanitizeBooleanQuery(question)
+                .replaceAll("由于|因此|所以|而且|但是|如果|什么|哪些|怎么|怎样|可以|是否|请问|一下", " ")
+                .replaceAll("[的了是在有和与或但就也还都把被让给对为从向吗呢吧啊]", " ");
+        for (String part : softened.split("[\\s，。！？；：、,.!?;:：]+")) {
+            String s = part.trim();
+            if (s.length() < 2) continue;
+            terms.add(s);
+            // 连续中文子串：长度 2..min(s.length, 6)，长词优先，供 LIKE 兜底逐词组命中
+            int max = Math.min(s.length(), 6);
+            for (int len = max; len >= 2; len--) {
+                for (int i = 0; i + len <= s.length(); i++) {
+                    terms.add(s.substring(i, i + len));
+                }
+            }
+        }
+        // 整句（清洗后）也保留，供精确匹配优先
+        if (!softened.isBlank()) terms.add(softened.trim());
+        return terms.stream().filter(s -> s.length() >= 2).limit(40).toList();
+    }
+
     /** 文件名去扩展名作为默认标题。 */
     public static String titleFromFileName(String fileName) {
         if (fileName == null || fileName.isBlank()) return "未命名资料";

@@ -1,5 +1,6 @@
 package cn.edu.sdu.assistant.academic.dto;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -23,4 +24,17 @@ public record GradeRequest(
         Boolean confirmed,
         Long sourceAttachmentId
 ) {
+    /** 学期须为 YYYY-YYYY-N，且第二年 = 第一年 + 1，N 只能为 1 或 2。 */
+    @AssertTrue(message = "学期后一年应为前一年+1，例如2026-2027-2")
+    public boolean isSemesterContinuous() {
+        if (semester == null || semester.isBlank()) return true; // 由 @NotBlank 负责
+        String value = semester.trim();
+        if (!value.matches("\\d{4}-\\d{4}-[12]")) return true; // 格式错误由 @Pattern 单独报错，避免重复
+        String[] parts = value.split("-");
+        try {
+            return Integer.parseInt(parts[1]) == Integer.parseInt(parts[0]) + 1;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
 }

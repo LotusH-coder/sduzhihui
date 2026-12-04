@@ -458,6 +458,9 @@ button:disabled{opacity:.55;cursor:not-allowed}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 .modal{width:min(620px,100%);padding:24px;display:grid;gap:12px;max-height:90vh;overflow:auto;position:relative;box-shadow:var(--shadow-lg);border-radius:20px}
 .modal label{display:grid;gap:6px;font-size: 15px;color:var(--muted)}
+/* label 用 grid 排版时，uni-input 会被行高压缩到 0.4px（实际输入框不可见）；这里固定高度撑开 */
+.modal uni-input{height:44px}
+.modal uni-input .uni-input-wrapper{height:100%}
 .modal input,.modal textarea{border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;font-size: 16px;background:var(--surface-2);outline:none;transition:all var(--t-fast)}
 .modal input:focus,.modal textarea:focus{border-color:var(--primary-400);background:#fff;box-shadow:0 0 0 4px var(--primary-soft)}
 .modal textarea{min-height:160px;width:100%}

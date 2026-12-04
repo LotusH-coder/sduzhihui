@@ -108,7 +108,19 @@ public class AcademicService {
         CurriculumPlan selectedPlan = selectedPlan(userId);
         grade.setCourseCode(AcademicCalculator.normalizeCourseCode(request.courseCode()));
         grade.setCourseName(request.courseName().trim());
-        grade.setSemester(request.semester().trim());
+        String semester = request.semester() == null ? null : request.semester().trim();
+        if (semester == null || !semester.matches("\\d{4}-\\d{4}-[12]")) {
+            throw new BusinessException("学期格式应为2025-2026-1或2025-2026-2");
+        }
+        String[] parts = semester.split("-");
+        try {
+            if (Integer.parseInt(parts[1]) != Integer.parseInt(parts[0]) + 1) {
+                throw new BusinessException("学期后一年应为前一年+1，例如2026-2027-2");
+            }
+        } catch (NumberFormatException e) {
+            throw new BusinessException("学期年份必须为数字");
+        }
+        grade.setSemester(semester);
         grade.setRequirementId(resolveRequirement(selectedPlan, grade.getCourseCode(), request.requirementId()));
         grade.setCredit(request.credit());
         grade.setScore(request.score());

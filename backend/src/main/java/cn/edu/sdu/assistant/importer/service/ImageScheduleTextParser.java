@@ -24,7 +24,13 @@ public final class ImageScheduleTextParser {
 
     private static final Pattern WEEKS = Pattern.compile(".*\\d+\\s*[-—~～至]?\\s*\\d*\\s*周.*");
     private static final Pattern ROOM_CODE = Pattern.compile("^[A-Za-z]?\\d{2,4}(\\s*[-—]\\s*\\d{2,4})?$");
-    private static final List<String> LOCATION_WORDS = List.of("楼", "室", "馆", "场", "中心", "校区", "机房", "基地", "学院");
+    private static final List<String> LOCATION_WORDS = List.of("楼", "室", "馆", "场", "中心", "校区", "机房", "基地", "学院", "区", "园", "实验室");
+    /** 时间区间：08:00-09:50 / 08：00－09：50 */
+    private static final Pattern TIME_RANGE = Pattern.compile("^\\d{1,2}\\s*[:：]\\s*\\d{2}\\s*[-—－~～至]\\s*\\d{1,2}\\s*[:：]\\s*\\d{2}$");
+    /** 房间号结尾，如 208d / 303-304 */
+    private static final Pattern ROOM_TAIL = Pattern.compile(".*\\d{2,4}[A-Za-z]?$");
+    /** 表头 token，解析表格文本时需跳过 */
+    private static final List<String> HEADER_TOKENS = List.of("时间", "地点", "课程安排", "课程名", "教师", "老师", "周次", "星期", "节次", "教室", "机房");
     /**
      * 常见中文姓氏（百家姓高频部分）。
      * 中文姓名绝大多数为 2-3 字且首字是常见姓氏，而课程名多为 4 字以上或以非姓氏字开头，
@@ -134,13 +140,28 @@ public final class ImageScheduleTextParser {
         String location = "";
         String weeks = "";
         String classNames = "";
+        String startTime = "";
+        String endTime = "";
 
-        for (String token : blockLines) {
-            if (token.isBlank()) continue;
-            if (courseName.isEmpty()) {
-                // 课程名：第一条不像教师/地点/周次的 token
-                if (isWeeks(token) || isLocation(token) || isTeacher(token)) return null; // 第一条就是教师/地点/周次说明课程名缺失，放弃
-                courseName = token;
+        // 先把每个 token 按逗号拆开（表格导出的课表常见"课程,班级,周次,教师"写法），再逐个归类
+        List<String> tokens = new ArrayList<>();
+        for (String line : blockLines) {
+            if (line == null || line.isBlank()) continue;
+            for (String part : line.split("[,，、]")) {
+                if (!part.isBlank()) tokens.add(part.trim());
+            }
+        }
+
+        for (String token : tokens) {
+            if (HEADER_TOKENS.contains(token)) continue;
+            // 时间区间：拆出开始/结束
+            String clock = token.replace("：", ":").replaceAll("[—－~～至]", "-");
+            if (TIME_RANGE.matcher(clock).matches()) {
+                String[] parts = clock.split("-");
+                if (parts.length == 2) {
+                    startTime = normalizeClock(parts[0]);
+                    endTime = normalizeClock(parts[1]);
+                }
                 continue;
             }
             if (weeks.isEmpty() && isWeeks(token)) { weeks = token; continue; }
@@ -150,6 +171,8 @@ public final class ImageScheduleTextParser {
                 classNames = token;
                 continue;
             }
+            // 课程名：第一个既非时间、周次、地点、教师、表头的 token
+            if (courseName.isEmpty()) { courseName = token; continue; }
             if (teacher.isEmpty()) teacher = token;
         }
 
@@ -158,8 +181,19 @@ public final class ImageScheduleTextParser {
         if (teacher.isBlank() && location.isBlank() && weeks.isBlank()) return null;
 
         String weekType = WeekTypeParser.parse(weeks);
-        return new CourseScheduleCandidate(semester, weekday, "", "", location, courseName,
+        return new CourseScheduleCandidate(semester, weekday, startTime, endTime, location, courseName,
                 classNames, weeks, weekType, teacher, "COURSE", rawText);
+    }
+
+    /** 把 8:00 / 08:00 统一成 HH:mm */
+    private static String normalizeClock(String value) {
+        String[] p = value.trim().split(":");
+        if (p.length != 2) return value.trim();
+        try {
+            return String.format("%02d:%02d", Integer.parseInt(p[0].trim()), Integer.parseInt(p[1].trim()));
+        } catch (NumberFormatException e) {
+            return value.trim();
+        }
     }
 
     private static boolean isWeeks(String token) {
@@ -167,8 +201,11 @@ public final class ImageScheduleTextParser {
     }
 
     private static boolean isLocation(String token) {
+        if (token.length() > 24) return false; // 课程名通常不会这么长，避免误判
         if (ROOM_CODE.matcher(token.replace(" ", "")).matches()) return true;
-        return LOCATION_WORDS.stream().anyMatch(token::contains);
+        if (LOCATION_WORDS.stream().anyMatch(token::contains)) return true;
+        // 数字结尾的房间号（如 208d、303-304、实验303-304）
+        return ROOM_TAIL.matcher(token).matches() && token.chars().anyMatch(Character::isDigit);
     }
 
     /**
