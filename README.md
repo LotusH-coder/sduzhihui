@@ -52,6 +52,8 @@ npm run dev:h5
 
 学生账号 `2024000000`，密码 `Sdu@2026`。审核员 `8888000000`、管理员 `9999000000` 同密码。账号由 Flyway V1 migration 创建，密码使用 BCrypt 加密存储。如果不想自动创建开发账号，在 `.env` 里设 `APP_BOOTSTRAP_DEMO_USER=false`。
 
+**演示视频：** [docs/video/demo.mp4](docs/video/demo.mp4)
+
 ## 环境要求
 
 Java 21、Maven 3.9+（项目自带 Maven Wrapper，不用全局装）、Node.js 20+、MySQL 8.0+。可选 Tesseract 5.x 用于图片 OCR，不装也不阻塞。
