@@ -6,6 +6,8 @@ import cn.edu.sdu.assistant.calendar.entity.CalendarEvent;
 import cn.edu.sdu.assistant.calendar.mapper.CalendarEventMapper;
 import cn.edu.sdu.assistant.common.exception.BusinessException;
 import cn.edu.sdu.assistant.common.security.UserContext;
+import cn.edu.sdu.assistant.course.entity.Course;
+import cn.edu.sdu.assistant.course.mapper.CourseMapper;
 import cn.edu.sdu.assistant.experiment.entity.ExperimentProject;
 import cn.edu.sdu.assistant.experiment.entity.ExperimentTask;
 import cn.edu.sdu.assistant.experiment.service.ExperimentService;
@@ -32,6 +34,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.Set;
+import java.util.Objects;
+import java.util.Comparator;
 
 /**
  * AI 助手只读查询工具集。
@@ -42,6 +48,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class AiQueryService {
     private static final int RESULT_LIMIT = 10;
+    /** 带关键词查课程时放宽上限，避免常用课程被前 10 条截断 */
+    private static final int COURSE_LIMIT_FILTERED = 50;
 
     private final TodoTaskMapper todos;
     private final CalendarEventMapper events;
@@ -53,6 +61,7 @@ public class AiQueryService {
     private final AssessmentService assessmentService;
     private final KnowledgeService knowledgeService;
     private final ExperimentService experimentService;
+    private final CourseMapper courseMapper;
 
     /** 工具清单：供助手页展示与后续模型做工具注册（只读 8 + 写操作 8 = 16 个） */
     public List<Map<String, Object>> tools() {
@@ -66,6 +75,7 @@ public class AiQueryService {
         tools.add(tool("ASSESSMENT", "综测查询", "查询我的综合评价成绩、各项素养分、德育与综测记录（本人数据）", "综测中心 assessment_record（本人数据）"));
         tools.add(tool("KNOWLEDGE", "知识库检索", "按关键词检索我的知识库文档片段", "知识库 knowledge_document（本人数据）"));
         tools.add(tool("EXPERIMENT", "实验项目查询", "查询我的实验项目、实验任务、目标与要求（可按名称关键词过滤）", "实验中心 experiment_project/task（本人数据）"));
+        tools.add(tool("COURSE", "课程列表", "查询我课表里的课程及课程 ID（可按课程名过滤）；创建实验项目需要用到 courseId", "课程中心 course（本人数据）"));
         // —— 写操作（8 个） ——
         tools.add(tool("EXPERIMENT_CREATE_PROJECT", "创建实验项目", "在课程下创建一个新的实验项目，包含名称/课程/说明", "实验中心 experiment_project（本人数据，写入）"));
         tools.add(tool("EXPERIMENT_CREATE_TASK", "创建实验任务", "在指定实验项目下新建实验任务，可指定目标/内容/要求/截止时间", "实验中心 experiment_task（本人数据，写入）"));
@@ -232,6 +242,38 @@ public class AiQueryService {
                 out.put("items", items);
                 out.put("count", items.size());
             }
+            case "COURSE" -> {
+                // 课程表是本系统里 courseId 的权威来源；创建实验项目、绑定成绩都依赖它
+                // 课程多时按名称排序会把常用课程挤出前 10 条：有关键词时放宽上限；无关键词时优先有实验项目的课程
+                List<Course> rows = courseMapper.selectList(Wrappers.<Course>lambdaQuery()
+                        .eq(Course::getUserId, userId)
+                        .like(filtered, Course::getCourseName, kw)
+                        .orderByDesc(Course::getSemester)
+                        .orderByAsc(Course::getCourseName)
+                        .last("LIMIT " + (filtered ? COURSE_LIMIT_FILTERED : 200)));
+                if (!filtered) {
+                    Set<Long> withProjects = experimentService.list().stream()
+                            .map(p -> p.project() == null ? null : p.project().getCourseId())
+                            .filter(Objects::nonNull)
+                            .collect(Collectors.toSet());
+                    rows = rows.stream()
+                            .sorted(Comparator
+                                    .comparing((Course c) -> withProjects.contains(c.getId()) ? 0 : 1)
+                                    .thenComparing(c -> text(c.getCourseName())))
+                            .limit(RESULT_LIMIT)
+                            .toList();
+                }
+                List<Map<String, Object>> items = rows.stream()
+                        .map(c -> row(c.getId(),
+                                "课程：" + text(c.getCourseName()) + "（courseId=" + c.getId() + "）",
+                                "学期：" + text(c.getSemester()) + " · 学分：" + (c.getCredit() == null ? "未填" : c.getCredit()),
+                                "教师：" + (text(c.getTeacher()).isBlank() ? "未填" : text(c.getTeacher()))))
+                        .toList();
+                out.put("source", "课程中心 course（实时查询，非 AI 生成）");
+                out.put("hint", "创建实验项目时 courseId 必须取这里的 id");
+                out.put("items", items);
+                out.put("count", items.size());
+            }
             default -> throw new BusinessException("未知的查询工具：" + toolCode);
         }
         return out;
@@ -255,7 +297,20 @@ public class AiQueryService {
                     String desc = str(params.get("description"), "");
                     p.setDescription(desc.isBlank() ? null : desc);
                     Object courseId = params.get("courseId");
-                    if (courseId != null) p.setCourseId(parseLong(courseId));
+                    if (courseId == null || str(courseId, "").isBlank()) {
+                        out.put("success", false);
+                        out.put("message", "缺少 courseId：请先调用 COURSE 工具查询本人课程，用返回的 id 作为 courseId");
+                        return out;
+                    }
+                    Long cid = parseLong(courseId);
+                    p.setCourseId(cid);
+                    // 校验课程归属，失败时给出可执行提示，避免模型盲目重试
+                    Course owned = courseMapper.selectById(cid);
+                    if (owned == null || !userId.equals(owned.getUserId())) {
+                        out.put("success", false);
+                        out.put("message", "courseId=" + cid + " 不是你的课程：请调用 COURSE 工具获取正确的课程 id 后重试");
+                        return out;
+                    }
                     ExperimentProject created = experimentService.createProject(p);
                     out.put("createdProject", Map.of("id", created.getId(), "name", created.getName()));
                     out.put("message", "实验项目「" + created.getName() + "」创建成功");
@@ -397,21 +452,29 @@ public class AiQueryService {
             String projectName = project.project() == null ? "" : text(project.project().getName());
             String courseName = text(project.courseName());
             String description = project.project() == null ? "" : text(project.project().getDescription());
+            Long projectId = project.project() == null ? 0L : project.project().getId();
+            Long courseId = project.project() == null ? null : project.project().getCourseId();
             boolean projectMatch = !filtered || containsAny(projectName + " " + courseName + " " + description, keyword);
             if (projectMatch) {
-                items.add(row(project.project() == null ? 0L : project.project().getId(),
+                Map<String, Object> projectRow = row(projectId,
                         "实验项目：" + projectName,
-                        "课程：" + courseName + " · 任务 " + project.summary().taskTotal() + " 项 · 进度 " + project.summary().progress() + "%",
-                        description.isBlank() ? "（项目未填写说明）" : description));
+                        "课程：" + courseName + "（courseId=" + (courseId == null ? "未知" : courseId) + "）· 任务 " + project.summary().taskTotal() + " 项 · 进度 " + project.summary().progress() + "%",
+                        description.isBlank() ? "（项目未填写说明）" : description);
+                projectRow.put("projectId", projectId);
+                projectRow.put("courseId", courseId);
+                items.add(projectRow);
             }
             if (project.tasks() != null) {
                 for (var task : project.tasks()) {
                     String taskName = text(task.getName());
                     String detail = joinNonBlank(task.getObjective(), task.getContent(), task.getRequirements(), task.getEnvironment());
                     if (filtered && !projectMatch && !containsAny(taskName + " " + detail, keyword)) continue;
-                    items.add(row(task.getId(), "实验任务：" + taskName,
-                            "所属项目：" + projectName + " · 状态：" + text(task.getStatus()),
-                            detail.isBlank() ? "（该任务未填写目标/内容/要求）" : detail));
+                    Map<String, Object> taskRow = row(task.getId(), "实验任务：" + taskName,
+                            "所属项目：" + projectName + "（projectId=" + projectId + "）· 状态：" + text(task.getStatus()),
+                            detail.isBlank() ? "（该任务未填写目标/内容/要求）" : detail);
+                    taskRow.put("taskId", task.getId());
+                    taskRow.put("projectId", projectId);
+                    items.add(taskRow);
                     if (items.size() >= RESULT_LIMIT) break;
                 }
             }

@@ -249,14 +249,16 @@ public class AiChatService {
                 Map.of("keyword", obj("string", "可选，记录编号或类别关键词"))));
         tools.add(toolDef("KNOWLEDGE", "知识库检索", "按关键词检索我的知识库文档片段",
                 Map.of("keyword", required("string", "必填，检索关键词"))));
-        tools.add(toolDef("EXPERIMENT", "实验项目查询", "查询我的实验项目、任务、目标与要求",
+        tools.add(toolDef("EXPERIMENT", "实验项目查询", "查询我的实验项目、任务、目标与要求；返回里的 courseId 可直接用于创建实验项目",
                 Map.of("keyword", obj("string", "可选，按项目/任务名称/描述关键词过滤"))));
+        tools.add(toolDef("COURSE", "课程查询", "查询我课表里的课程及其 courseId。创建实验项目前必须先用它拿到正确 courseId",
+                Map.of("keyword", obj("string", "可选，按课程名称关键词过滤"))));
         // —— 写操作（8 个） ——
         tools.add(toolDef("EXPERIMENT_CREATE_PROJECT", "创建实验项目",
-                "在课程下创建一个新的实验项目。courseId 必填：请先用 EXPERIMENT 或 ACADEMIC 查询你名下已有的课程，拿 courseId。",
+                "在课程下创建一个新的实验项目。courseId 必填且必须来自 COURSE 工具的返回 id，不要用成绩记录 ID 或项目 ID 代替。",
                 Map.of(
                         "name", required("string", "必填，实验项目名称，如「网络协议分析实验」"),
-                        "courseId", required("integer", "必填，所属课程 ID；先用 EXPERIMENT 查现有项目的 courseId 或 ACADEMIC 查课程"),
+                        "courseId", required("integer", "必填，课程 ID；先调用 COURSE 工具（或 EXPERIMENT 返回里的 courseId）获取，不能用成绩记录 id"),
                         "description", obj("string", "可选，项目说明")
                 )));
         tools.add(toolDef("EXPERIMENT_CREATE_TASK", "创建实验任务",
