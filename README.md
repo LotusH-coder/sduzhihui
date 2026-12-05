@@ -52,7 +52,7 @@ npm run dev:h5
 
 学生账号 `2024000000`，密码 `Sdu@2026`。审核员 `8888000000`、管理员 `9999000000` 同密码。账号由 Flyway V1 migration 创建，密码使用 BCrypt 加密存储。如果不想自动创建开发账号，在 `.env` 里设 `APP_BOOTSTRAP_DEMO_USER=false`。
 
-**演示视频：** [docs/video/demo.mp4](docs/video/demo.mp4)
+**演示视频（请下载后播放）：** [docs/video/demo.mp4](docs/video/demo.mp4)
 
 ## 环境要求
 
